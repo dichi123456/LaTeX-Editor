@@ -8,7 +8,7 @@
 | 路径 | 是什么 | 状态 |
 | --- | --- | --- |
 | `src/` `electron/` `index.html` | 墨灵TeX 桌面版：Electron 33 + Vue 3 + CodeMirror 6 + PDF.js | v2.0.2；远端 `dichi123456/LaTeX-Editor`（本仓库 origin 经 ghproxy 中转） |
-| `dsh-plugin-moling-latex/` | 墨灵TeX 的 **DSH 插件**，**独立 git 仓库** | **v1.1.1 已发布**（commit `bf5af71`，2026-11-19）—— **md 编辑/预览（复用 DSH 的 `MarkdownText`）+ 文件树默认折叠与右键菜单（新建/重命名/复制/粘贴/删除）+ PDF 多开与书签目录 + 全界面图标化 + 写入原子化与并发冲突**；另有投屏讲解 PDF 放映 + 演讲者视图（讲稿旁挂 .notes.md / 观众窗系统浏览器 / 宿主 state·key 中转 / DPI 五档默认 288 / 整本预热 / 计时 / 版面照 PPT / 讲稿层收进墨灵面板并跟主题配色）+ 栅格化原子写与缓存上限 + 会话隔离 + 文件树自适应宽度 + 行号列收窄 + 主 tex 判定「最近优先」 + One Dark 配色 + 内核自写 LaTeX 词法 + 工具收相对路径不只认会话 cwd + 模板落地按目录是否非空决定子目录 + 顶栏「文件树/文件大纲」+ 进项目不开树 + 面板滚动条收细 8px + PDF 预览去黑边 + `\%` 不当注释 + 标绿按 CRLF 归一化）；远端 `dichi123456/dsh-molingTex`（Public，main） |
+| `dsh-plugin-moling-latex/` | 墨灵TeX 的 **DSH 插件**，**独立 git 仓库** | **v1.1.6 已发布**（commit `a11af01`，2026-11-27）—— **PDF 反色预览 + 保存冲突自动三方合并 + 编译可取消与实时进度 + 外部同步三条修复 + tex 悬浮块换行开关**；早前 v1.1.1：**md 编辑/预览（复用 DSH 的 `MarkdownText`）+ 文件树默认折叠与右键菜单（新建/重命名/复制/粘贴/删除）+ PDF 多开与书签目录 + 全界面图标化 + 写入原子化与并发冲突**；另有投屏讲解 PDF 放映 + 演讲者视图（讲稿旁挂 .notes.md / 观众窗系统浏览器 / 宿主 state·key 中转 / DPI 五档默认 288 / 整本预热 / 计时 / 版面照 PPT / 讲稿层收进墨灵面板并跟主题配色）+ 栅格化原子写与缓存上限 + 会话隔离 + 文件树自适应宽度 + 行号列收窄 + 主 tex 判定「最近优先」 + One Dark 配色 + 内核自写 LaTeX 词法 + 工具收相对路径不只认会话 cwd + 模板落地按目录是否非空决定子目录 + 顶栏「文件树/文件大纲」+ 进项目不开树 + 面板滚动条收细 8px + PDF 预览去黑边 + `\%` 不当注释 + 标绿按 CRLF 归一化）；远端 `dichi123456/dsh-molingTex`（Public，main） |
 
 父仓库 `.gitignore` 已忽略 `dsh-plugin-moling-latex/`，避免把它当嵌套仓库提交。
 插件源码目录本身也是 DSH profile 里 `link:` 安装的目标目录。
@@ -92,13 +92,13 @@ plugin_manager install_bundle  E:\E_个人项目\Latex_APP\dsh-plugin-moling-lat
 - **改动生效规则**：`lib/client.js` 走 HMR，刷新页面即可；`lib/index.js`、`lib/server.js`、`package.json`、`cordis.patch.yml` **必须重开 DSH**。
 - 验收看 `install_bundle` 的 `application`（要 `applied`）+ `warnings`，并用 `cordis_inspect_query` 查 Tool / `Slots.listSubTree(root='sidebar.right.pane.tab')` 看 occupant 是否 `active`。**不要**用 `list_plugins` 日志或页面猜测。
 
-自测（当前基线 **14 + 113 + 786 = 913 项全绿**，对应 v1.1.1；client-smoke 里 786 = 原 469 + 投屏讲解 205 + 讲稿层 no-drag 7 + 观众页 origin 7 + 整本预热 14 + 演讲者视图版面重排 9 + 讲稿框底部对齐与右下角计时 9 + 讲稿抬头剥离与空页提示 7 + 讲稿层收进墨灵面板 7 + 讲稿层配色跟主题 3 + 保存冲突与 force 重试 7 + md 编辑预览 8 + 文件树默认折叠 4 + 投屏按钮挪顶栏与 PDF 多开 8 + PDF 工具栏高度对齐 1 + 文件树右键菜单 8 + PDF 目录按钮 5 + PDF 工具栏图标化 2 + 顶栏图标化 5 + 投屏显示器图标 1；server-smoke 里 113 = 原 93 + 原子写与并发冲突 7 + 文件树右键五个动作 11 + PDF 目录解析 2）：
+自测（当前基线 **14 + 114 + 818 = 946 项全绿**，对应 v1.1.6；client-smoke 里 818 = 原 469 + 投屏讲解 205 + 讲稿层 no-drag 7 + 观众页 origin 7 + 整本预热 14 + 演讲者视图版面重排 9 + 讲稿框底部对齐与右下角计时 9 + 讲稿抬头剥离与空页提示 7 + 讲稿层收进墨灵面板 7 + 讲稿层配色跟主题 3 + 保存冲突与 force 重试 7 + md 编辑预览 8 + 文件树默认折叠 4 + 投屏按钮挪顶栏与 PDF 多开 8 + PDF 工具栏高度对齐 1 + 文件树右键菜单 8 + PDF 目录按钮 5 + PDF 工具栏图标化 2 + 顶栏图标化 5 + 投屏显示器图标 1 + PDF 反色预览 5 + 三方合并 10 + 编译取消与进度 7 + tex 悬浮块换行开关 4 + 外部同步不再漏改动 6；server-smoke 里 114 = 原 93 + 原子写与并发冲突 7 + 文件树右键五个动作 11 + PDF 目录解析 2 + compile-status 空闲态 1）：
 
 ```
 cd dsh-plugin-moling-latex
 node test/smoke.mjs            # 工具：注册/引擎识别/status/outline/quick/失败路径 + 相对路径不依赖会话 cwd（14）
-node test/server-smoke.mjs     # 宿主 /moling/api：23 端点 + 白名单 + 读写 + 编译 + PDF + asset + synctex + outline + stat 外部改动探测 + 辅助文件进树 + 模板清单/落地（含二进制与重名换目录）+ 投屏观众页中转（/moling/present 的 state/key 队列 + 整页点击进全屏与提示条）+ 栅格化并发完整性（8 路并发字节一致 / `isCompletePng` 魔数+IEND / `trimPdfCache` 按 mtime 删旧）+ **写入原子化与并发冲突**（写后无 .tmp 残留 / baseMtime 不符回 conflict / force 可覆盖）+ **文件树右键五个动作**（new-file / new-dir / rename-path / remove-path / copy-path，含已存在与越界拒绝）+ **PDF 目录解析**（.out 书签 + pdfinfo -dests 页码）（113）
-node test/client-smoke.mjs     # 浏览器半侧：bundle/槽位/SSR/词法/路径/PDF/编辑器/顶栏分组与统一高度/分组配色/分隔线/开关两态样式/保存分体按钮（手动·自动）/自编/文件大纲/连接状态/主 tex 判定（main/最近/唯一/根目录/最大）/切换项目关闭旧文件/外部改动自动同步（tree 通道/指示灯/失败可见）/改动行标绿 diff/同步不被标绿拖垮/视口不跳与行号换算/回归（自动打开不被轮询关掉、发送选区、跳转可见）/适应窗口/圆角统一/hook 顺序/模板库（清单/搜索/分类/落地/弹窗固定尺寸）/LaTeX 自动补全（命令/环境/引用/宏包 + 补全源只造一次）/启动页墨灵 logo/文件树自适应尺寸/**会话隔离**/文件树·文件大纲改名与进项目不开树/**行号列收窄**/**`$\%$` 不被当注释**/**标绿按 CRLF/LF 归一化**/**滚动条收细**/**PDF 预览去黑边**/**投屏讲解（键位状态机 / 讲稿旁挂 .notes.md 含 HTML 注释剥离 / 观众页开在系统浏览器 + 宿主 state/key 中转 / DPI 三档 / 生命周期 / 讲稿层避开原生标题栏 / 观众页 origin 取宿主 http host / 观众页整页点击进全屏与常驻提示 / DPI 五档与默认 288 / 整本预热 3 路并发与进度条 / **演讲者视图版面照 PPT 重排（左大当前页 + 右列上下两段 + 底部翻页条）**/**讲稿框底部与当前页底边齐平 + 右下角计时（同高度变量 / 暂停 / 归零 / 退出摘定时器）**/**讲稿抬头剥离（首行 # 不当通用讲稿）+ 空页「还没写」提示 + 骨架抬头写进注释**/**讲稿层收进墨灵面板（四边变量 + ResizeObserver + 量不到时兜底整窗 + 顶边不落进原生拖拽带）**/**讲稿层配色改走 DSH 主题 token（--dsw-alias-*，不再写死 GitHub 深蓝）**/**保存冲突：baseMtime 乐观并发检查 / conflict 只提示不写 / 再点一次带 force / 脏标签遇到外部修改不盖版本戳**/**md 编辑预览（复用 DSH 的 MarkdownText）/ 文件树默认折叠 / 投屏按钮挪顶栏 + PDF 多开 + 悬浮工具栏高度对齐 / 文件树右键菜单（自绘输入框替代 prompt、删除二次确认）/ PDF 工具栏与顶栏图标化（含投屏显示器图标）**）（786）
+node test/server-smoke.mjs     # 宿主 /moling/api：23 端点 + 白名单 + 读写 + 编译 + PDF + asset + synctex + outline + stat 外部改动探测 + 辅助文件进树 + 模板清单/落地（含二进制与重名换目录）+ 投屏观众页中转（/moling/present 的 state/key 队列 + 整页点击进全屏与提示条）+ 栅格化并发完整性（8 路并发字节一致 / `isCompletePng` 魔数+IEND / `trimPdfCache` 按 mtime 删旧）+ **写入原子化与并发冲突**（写后无 .tmp 残留 / baseMtime 不符回 conflict / force 可覆盖）+ **文件树右键五个动作**（new-file / new-dir / rename-path / remove-path / copy-path，含已存在与越界拒绝）+ **PDF 目录解析**（.out 书签 + pdfinfo -dests 页码）+ **compile-status 空闲态**（114）
+node test/client-smoke.mjs     # 浏览器半侧：bundle/槽位/SSR/词法/路径/PDF/编辑器/顶栏分组与统一高度/分组配色/分隔线/开关两态样式/保存分体按钮（手动·自动）/自编/文件大纲/连接状态/主 tex 判定（main/最近/唯一/根目录/最大）/切换项目关闭旧文件/外部改动自动同步（tree 通道/指示灯/失败可见）/改动行标绿 diff/同步不被标绿拖垮/视口不跳与行号换算/回归（自动打开不被轮询关掉、发送选区、跳转可见）/适应窗口/圆角统一/hook 顺序/模板库（清单/搜索/分类/落地/弹窗固定尺寸）/LaTeX 自动补全（命令/环境/引用/宏包 + 补全源只造一次）/启动页墨灵 logo/文件树自适应尺寸/**会话隔离**/文件树·文件大纲改名与进项目不开树/**行号列收窄**/**`$\%$` 不被当注释**/**标绿按 CRLF/LF 归一化**/**滚动条收细**/**PDF 预览去黑边**/**投屏讲解（键位状态机 / 讲稿旁挂 .notes.md 含 HTML 注释剥离 / 观众页开在系统浏览器 + 宿主 state/key 中转 / DPI 三档 / 生命周期 / 讲稿层避开原生标题栏 / 观众页 origin 取宿主 http host / 观众页整页点击进全屏与常驻提示 / DPI 五档与默认 288 / 整本预热 3 路并发与进度条 / **演讲者视图版面照 PPT 重排（左大当前页 + 右列上下两段 + 底部翻页条）**/**讲稿框底部与当前页底边齐平 + 右下角计时（同高度变量 / 暂停 / 归零 / 退出摘定时器）**/**讲稿抬头剥离（首行 # 不当通用讲稿）+ 空页「还没写」提示 + 骨架抬头写进注释**/**讲稿层收进墨灵面板（四边变量 + ResizeObserver + 量不到时兜底整窗 + 顶边不落进原生拖拽带）**/**讲稿层配色改走 DSH 主题 token（--dsw-alias-*，不再写死 GitHub 深蓝）**/**保存冲突：baseMtime 乐观并发检查 / conflict 只提示不写 / 再点一次带 force / 脏标签遇到外部修改不盖版本戳**/**md 编辑预览（复用 DSH 的 MarkdownText）/ 文件树默认折叠 / 投屏按钮挪顶栏 + PDF 多开 + 悬浮工具栏高度对齐 / 文件树右键菜单（自绘输入框替代 prompt、删除二次确认）/ PDF 工具栏与顶栏图标化（含投屏显示器图标）/ PDF 反色预览（仅右栏，invert+hue-rotate，存 localStorage）/ **保存冲突自动三方合并（diff3）** / **编译可取消 + 实时进度（compile-status 轮询 + AbortController）** / **外部同步不再漏改动（自写宽限期 > 轮询间隔 / isSelfWrite 不吞 mtime / 假 dirty 自检）**）（818）
 node test/live-api.mjs         # 对正在运行的 DSH 打真实 HTTP（端口取 DSH_WEB_URL）
 ```
 
@@ -126,8 +126,14 @@ node test/live-api.mjs         # 对正在运行的 DSH 打真实 HTTP（端口�
 
 19. **插件写文件必须原子写，且保存要带 baseMtime 做乐观并发检查**（v1.1.1 起）：直接 `writeFileSync` 有两种坏法 —— ① 写到一半进程被杀/断电，留下半截 `.tex`，下次编译报 `File ended while scanning use of \frame`（看着像"代码写错了"，其实是写盘被打断）；② **桌面版墨灵TeX 默认每 30 秒自动保存**，它和插件是两个进程、抢同一份文件，Windows 上会抛 `ReplaceFile EIO (Win32 32)`，谁最后写谁赢且没人知道发生过（用户报的「我写入成功、你那边看还是原样」就是这条）。现在：`writeFileAtomic`（lib/server.js）= 同目录 `.<名字>.<pid>-xxx.tmp` → 循环 writeSync → fsync → `renameSync`（跨盘 rename 会退化成复制+删除，所以临时文件**必须同目录**）；`writeTextFile` 收 `baseMtime`，磁盘 mtime 与它差 >1ms 就回 409 `conflict` 不写，`force: true` 才覆盖（面板侧：saveTab 带 `baseMtime = stamps[rel]`，conflict 时只提示、标签保持脏，再点一次保存自动带 force）。**外同步的「脏标签」分支绝对不能盖 `stamps`**：盖了 baseMtime 就永远等于磁盘值、冲突检测形同虚设。另外 `dirFingerprint` 的名字表要排除点开头的条目，否则原子写的瞬时 .tmp 会让文件树抖一下。
 
+**v1.1.6 发版记录（2026-11-27）**：commit `a11af01`（6 files, +619 −38）→ push main `bf5af71..a11af01` → tag `v1.1.6` → `npm pack` 得 `dsh-plugin-moling-latex-1.1.6.tgz`（**1048311 B**）→ Release id `460629292`、asset id `800586498`（state uploaded，size 一致）。**注意：releases/download 这条 CDN 直链在本机网络下 HEAD 会 `UND_ERR_CONNECT_TIMEOUT`（185.199.111.133 等 IP 连不上），但 API 查资产 size/state 正常 —— 这是网络环境问题，不是上传失败；换网络或开 Watt 再验即可。**
 **v1.1.1 发版记录（2026-11-19）**：commit `bf5af71`（6 files, +1480 −130）→ push main `904c7c0..bf5af71` → tag `v1.1.1` → `npm pack` 得 `dsh-plugin-moling-latex-1.1.1.tgz`（**1040642 B / 64 文件**）→ Release id `451133772`、asset id `767086088` → 下载 HEAD **200 / 1040642**（与本地一致）。父仓库同步 `e9ceaf7`（AGENTS 基线 913 + v1.1.1 状态）。**踩的坑：这次 `git push` 前 3–4 次都报 `Recv failure: Connection was reset` / `Failed to connect to github.com port 443`，重试几分钟后才通 —— 遇到就重试，不是仓库坏了。**
 **v1.1.0 发版记录（2026-11-19）**：commit `904c7c0`、Release id `449820660`、asset `762935589`（1022820 B）；父仓库 `7980f7e`。
+
+20. **外部同步的三条坑（v1.1.6 修，症状都是「大模型改完编辑区不刷新 / 浅绿没了」）**：
+   - **自写宽限期必须 > 轮询间隔**：`SELF_WRITE_GRACE_MS` 原来是 2000ms，而 `startWatch` 是每 2 秒一轮 —— 正好卡在边界，自己保存落盘后下一轮经常刚好超时，于是「自己写的内容」被当成外部改动：整篇 `setDoc`（视口跳走）、误报「已同步」、还把标绿队列冲掉。现在 6000ms。
+   - **`isSelfWrite` 分支不能直接把 mtime 盖章吞掉**：大模型完全可能在自己保存后的同一个宽限窗口里紧跟着写同一份文件，吞掉 = 永久丢那次改动。改成照常 `reloadTab`：内容一样时它内部先比指纹静默早退（不 setDoc、视口不跳），真变了才走外部改动路径（setTab + 标绿 + 提示）。
+   - **假 dirty 会永久卡死同步**：`autoMergeOnConflict` 的 `setTab({dirty:true})` 与随后 setDoc 的 onChange 有竞态，会留下「内容其实等于基准、却标着脏」的标签 → 之后每次外部改动都落进「脏标签只提醒不重读」分支，再也不刷新。修法两条：`reloadTab` 换上磁盘内容时显式 `dirty: false`；同步比对时先自检「`normalizeEol(tab.text) === normalizeEol(baseText[rel])`」→ 是假脏就清掉继续同步。**自检必须排在 `isSelfWrite` 分支之前**，否则 `reloadTab` 见到 dirty 直接早退，脏永远清不掉。
 
 ## 5. Git / 发布
 
@@ -146,17 +152,23 @@ node test/live-api.mjs         # 对正在运行的 DSH 打真实 HTTP（端口�
 
 ## 6. 尚未完成 / 下一步
 
-### 重要待办（用户 2026-11-19 指定，优先级最高）
+### 重要待办（用户排的优先级）
 
-- [ ] **编辑区与 Agent 的「同时写入」：三方合并（3-way merge）** —— 本轮只做到「不静默丢」，没做到「同时写入」。
-  - **用户场景（原话）**：「我让大模型改 100 行的内容，而我此时同步改行 106 的内容，这样的能保证同时写入吗？之前似乎就是不能，就是我改的时候，agent 说自己已经写入，但实际内容没变」。
-  - **现在的行为（v1.1.1 已发布）**：Agent 写盘后，插件每 2 秒轮询发现磁盘 mtime 变了，但标签是脏的 → **只提醒、不重读**（怕冲掉正在打的字）→ 编辑器里还是旧 1–100 行 + 用户改的 106 行 → 用户一保存，**Agent 那 100 行被整篇覆盖**。修复后：保存前宿主用 `baseMtime` 比对，发现磁盘变过就**拒绝写入**并提示「磁盘上已被别的程序改过，再点一次保存=覆盖」。结论：现在**不会静默丢**，但**只能整篇覆盖或放弃**，无法并存。
-  - **要做的**：真正三方合并。手里留三份全文 —— **base**（上次从磁盘读到 / 上次写成功的那份）、**mine**（编辑器里的 `tab.text`）、**theirs**（保存前重新 `read-file` 拿的最新磁盘内容）。
-    - 行级 diff3：先掐公共前后缀，再对中间块做 LCS / 多重集比对；`mine` 与 `theirs` 相对 `base` 的改动**行号区间不重叠** → 自动合并（Agent 的 1–100 + 中间原文 + 用户的 106），一次保存两边都在，状态栏写「已自动合并 N 处」；
-    - 区间重叠 → 才报冲突，给用户选（保留我的 / 保留对方的 / 都保留），**绝不硬合**；
-    - 文本过大（> 2 MB 或 diff 块过大）→ 直接退回「冲突，请人工处理」，宁可保守。
-  - **实现要点**：① 新增 `baseText[rel]` 全文缓存（现在只存 `knownHash` 指纹，见 lib/client.js 的 `stamps`/`knownHash`/`writtenAt` 三件套），在 `openTab` 读盘成功、`saveTab` 写盘成功、`reloadTab` 重读成功三处更新；② 保存成功/失败都要维护 `baseText`，否则下次全是假冲突；③ 宿主 `write-file` 已有 `baseMtime`/`force`（lib/server.js 的 `writeTextFile`），合并成功后用 `force: true` 写；④ `switchSession` 要清 `baseText`；⑤ 与「脏标签不盖 `stamps`」配合：合并成功后必须同时更新 `stamps` 与 `baseText`。
-  - **验收**：① Agent 改 1–100 行 + 用户改 106 行 → 保存后两份都在；② 同一行冲突 → 弹选择、不丢内容；③ 合并失败时仍是「拒绝写入 + 提示」，绝不静默覆盖（底线）。
+- [x] **三方合并（3-way merge）—— v1.1.3 已实现，v1.1.6 已发版**：用户原话「我让大模型改 100 行的内容，而我此时同步改行 106 的内容，这样的能保证同时写入吗？之前似乎就是不能」。现在保存撞上 `code: conflict` 会先试合并。
+  - 实现：新增模块级 `var baseText = {}`（`lib/client.js` 约 335 行区）存「上次读到 / 上次写成功的全文」，三处更新：`openTab` 读盘成功、`saveTab` 写成功、`reloadTab` 重读成功；`switchSession` 与 `closeProjectFiles` 都清空。
+  - 纯函数三件套：`diffBlocks(baseLines, nextLines)`（先掐公共前后缀，再对中间块做 LCS；单块超 400 行退整块替换）、`blocksOverlap(p, q)`、`mergeThreeWay(baseTextSrc, mineText, theirsText)` → `{ok, text, mineBlocks, theirsBlocks, reason}`（reason 取 `conflict` 或 `too-large`）；阈值 `DIFF3_MAX_BYTES = 2*1024*1024`、`DIFF3_MAX_LINES = 20000`。
+  - `saveTab` 冲突分支改成 `return autoMergeOnConflict(id, tab.rel, tab.root)`：读磁盘最新全文 → 合并 → 成功就 `setTab({text: merged.text, dirty: true})` 让用户**先看见合成结果**，再 `force: true` 写回并更新 `stampWritten` / `baseText`，状态栏报「已自动合并」；区间重叠时报「两边改到了同一段」并给行号；无 base / 太大 / 读失败一律退回原来的「再点一次保存 = 覆盖」。防重入用 `var mergingTabs = {}`。
+  - 导出：`__diffBlocks` / `__blocksOverlap` / `__mergeThreeWay` / `__baseTextOf` / `__autoMergeOnConflict`。client-smoke 加了 10 项（场景 200 行：Agent 改 1–100 + 我改 106 → 干净合并；同行冲突判 conflict；只一侧改；超 2MB 拒绝；5 条源码接线断言）。
+
+- [x] ~~编译失败点错误行跳转~~ **早就有了（v1.0.2 起）** —— 这条待办是记错了：
+  - `lib/latex.js` 的 `parseLog` 已产出 `{file,line,message}`（`-file-line-error` 的 `文件:行:` 走 `matchFileLineError`，`! LaTeX Error` 走 `^!\s+` 再向下找 `l.N`）；
+  - `LogPane`（`lib/client.js:3691-3716`）把每条 error/warning 渲染成 `<button>`，点它调 `props.onJump(issue.line, issue.file)`；
+  - `jumpTo(line, file)`（`lib/client.js:7589`）→ `logFileToRel(file, root, files)` 定位到子文件 → `editorBridge.jumpTo(line)` + 绿闪 + 收起树/提纲浮层。
+
+- [x] **编译取消 + 实时进度 —— v1.1.4 已实现，v1.1.6 已发版**：`latex.js` 早就支持 `AbortSignal` 与 `onStep(step)`，`compile` 端点也声明了 `signal` 形参，但 **`createPanelHandler` 调 `action(payload)` 时没把 signal 传下去**，client 侧也没有 AbortController → 现在编译一旦开始只能死等（按钮变 disabled 显示「编译中…」），取消不了也看不到跑到哪一步。
+  - 后端：handler 每请求建 `AbortController`，`res.on('close')` 时 abort（客户端断开 = 取消），`action(payload, signal)` 传下去，`compile` 端点再转给 `compileDocument`。
+  - 进度：core 里存 `compileState = { file, startedAt, step, done }`，`onStep` 回调更新；新增只读端点 `compile-status` 给面板轮询（400ms）。
+  - 前端：`busy === 'compile'` 时编译按钮变成可点的「取消」，旁边显示已用秒数与当前步骤（如「编译中… 3.2s · 运行 xelatex」）；取消后状态栏报「已取消」而不是「编译失败」。
 
 ### 其他待办
 - **编辑器**：已经是 CodeMirror 6（虚拟化、行号、搜索、撤销、**LaTeX 自动补全**都有）；还差的只有 **代码折叠**（`foldGutter`/`foldKeymap` 已在 basicSetup 里，缺的是按 `\begin{...}\end{...}` 生成 foldable range 的 `foldService`，要改 `lib/vendor/entry.js` 重建 cm6.js）。
