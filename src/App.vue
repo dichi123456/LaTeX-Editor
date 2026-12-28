@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, computed, watch, nextTick, provide } from 'vue'
 import { useDocStore } from './stores/docs'
-import { useCompileStore } from './stores/compile'
+import { DEFAULT_COMPILE_MODE, useCompileStore } from './stores/compile'
 import { useConfigStore } from './stores/config'
 import Editor from './components/Editor.vue'
 import PdfViewer from './components/PdfViewer.vue'
@@ -513,7 +513,7 @@ async function saveAs(): Promise<boolean> {
   return docStore.saveTabAs(tab.id, newPath)
 }
 
-async function compileDoc(mode: CompileMode = 'quick') {
+async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
   // 未保存的新文件：先引导另存为，再编译
   const activeTab0 = docStore.activeTab
   if (activeTab0 && !activeTab0.path && /\.tex$/i.test(activeTab0.name)) {

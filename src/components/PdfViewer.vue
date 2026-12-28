@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
-import { useCompileStore } from '../stores/compile'
+import { DEFAULT_COMPILE_MODE, useCompileStore } from '../stores/compile'
 import type { CompileMode } from '../stores/compile'
 
 const compileStore = useCompileStore()
@@ -8,7 +8,7 @@ const compileDoc = inject<(mode?: CompileMode) => Promise<void>>('compileDoc', a
 
 // 编译模式（记住上次选择）— 三种方式始终保留在右侧下拉里；左侧不再放三角
 const showCompileMenu = ref(false)
-const compileMode = ref<CompileMode>('quick')
+const compileMode = ref<CompileMode>(DEFAULT_COMPILE_MODE)
 const MODE_LABELS: Record<CompileMode, string> = {
   quick: '快速编译',
   full: '完整编译',
