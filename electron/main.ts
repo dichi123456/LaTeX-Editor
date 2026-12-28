@@ -327,7 +327,8 @@ ipcMain.handle('write-file', async (_event, filePath: string, content: string) =
 ipcMain.handle('write-binary-file', async (_event, filePath: string, base64: string) =>
   writeBinaryFile(filePath, base64)
 )
-ipcMain.handle('list-dir', async (_event, dirPath: string) => listDirectory(dirPath))
+ipcMain.handle('list-dir', async (_event, dirPath: string, expanded?: string[]) =>
+  listDirectory(dirPath, 0, expanded && new Set(expanded)))
 ipcMain.handle('create-file', async (_event, dirPath: string, fileName: string) =>
   createFile(dirPath, fileName)
 )

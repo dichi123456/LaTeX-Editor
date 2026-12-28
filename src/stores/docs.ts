@@ -259,6 +259,13 @@ export const useDocStore = defineStore('doc', () => {
     tabs,
     activeTabId,
     activeTab,
+    projects: computed(() => {
+      const roots = new Set(extraFolders.value)
+      if (projectRoot.value) roots.add(projectRoot.value)
+      return [...new Set([...projectOrder.value, ...roots])]
+        .filter(path => roots.has(path))
+        .map(path => ({ path, name: path.split(/[\\/]/).pop() || path, isMain: path === projectRoot.value }))
+    }),
     activeProject: computed(() => {
       const normalize = (p: string) => p.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
       const file = normalize(activeTab.value?.path || '')

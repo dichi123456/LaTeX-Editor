@@ -27,8 +27,6 @@ const isMultiSelected = computed(() =>
 const emit = defineEmits<{
   (e: 'toggle', path: string): void
   (e: 'open', entry: DirEntry, event?: MouseEvent): void
-  (e: 'delete', entry: DirEntry): void
-  (e: 'start-rename', entry: DirEntry): void
   (e: 'confirm-rename', entry: DirEntry): void
   (e: 'update-rename', value: string): void
   (e: 'set-main', entry: DirEntry): void
@@ -72,17 +70,13 @@ const emit = defineEmits<{
         {{ entry.name }}<template v-if="isMain(entry)"> ★</template>
       </span>
 
-      <span class="tree-item-actions" @click.stop>
-        <button
-          v-if="!entry.isDirectory && /\.tex$/i.test(entry.name)"
-          class="icon-btn"
-          :class="{ 'main-star': isMain(entry) }"
-          :title="isMain(entry) ? '已是编译主文档' : '设为编译主文档'"
-          @click.stop="emit('set-main', entry)"
-        >★</button>
-        <button class="icon-btn" title="重命名" @click.stop="emit('start-rename', entry)">✎</button>
-        <button class="icon-btn danger" title="删除" @click.stop="emit('delete', entry)">✕</button>
-      </span>
+      <button
+        v-if="!entry.isDirectory && /\.tex$/i.test(entry.name)"
+        class="icon-btn"
+        :class="{ 'main-star': isMain(entry) }"
+        :title="isMain(entry) ? '已是编译主文档' : '设为编译主文档'"
+        @click.stop="emit('set-main', entry)"
+      >★</button>
     </div>
 
     <template v-if="entry.isDirectory && expandedSet.has(entry.path) && entry.children">
@@ -100,8 +94,6 @@ const emit = defineEmits<{
         :icon-for="iconFor"
         @toggle="emit('toggle', $event)"
         @open="(e: DirEntry, ev?: MouseEvent) => emit('open', e, ev)"
-        @delete="emit('delete', $event)"
-        @start-rename="emit('start-rename', $event)"
         @confirm-rename="emit('confirm-rename', $event)"
         @update-rename="emit('update-rename', $event)"
         @set-main="emit('set-main', $event)"
@@ -160,15 +152,9 @@ export default {
   color: var(--accent);
   font-weight: 600;
 }
-.tree-item-actions {
-  display: none;
-  gap: 2px;
-  flex-shrink: 0;
-}
-.tree-item:hover .tree-item-actions {
-  display: flex;
-}
 .icon-btn {
+  display: none;
+  flex-shrink: 0;
   font-size: 11px;
   padding: 1px 3px;
   color: var(--text-tertiary);
@@ -178,9 +164,8 @@ export default {
   background: var(--bg-active);
   color: var(--text-primary);
 }
-.icon-btn.danger:hover {
-  color: var(--error);
-  background: var(--error-bg);
+.tree-item:hover .icon-btn {
+  display: flex;
 }
 .icon-btn.main-star {
   color: var(--accent);

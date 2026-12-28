@@ -6,7 +6,7 @@
 
 编辑 · 编译 · 预览 · AI 助手 — 一体化工作流，无需浏览器
 
-![Version](https://img.shields.io/badge/version-2.0.2-blue)
+![Version](https://img.shields.io/badge/version-2.1.3-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![Electron](https://img.shields.io/badge/Electron-33-black)
 ![Vue](https://img.shields.io/badge/Vue-3-green)
@@ -20,8 +20,9 @@
 
 本项目基于 [dichi123456/LaTeX-Editor](https://github.com/dichi123456/LaTeX-Editor) 的墨灵TeX 桌面版开发。
 
-- **Git** 在工作区与大纲之间。安装 Git for Windows 后，可克隆、初始化、逐项暂存、提交、获取和推送。提交仅包含已暂存的磁盘内容。获取不会自动合并。
-- **终端** 位于顶部菜单。点击打开内置 CMD，再次点击隐藏并保留会话。启动目录优先使用当前项目，重启终端可切换到新项目。
+- **Git** 位于顶部菜单「终端」旁。点击展开底部面板，左侧管理更改，右侧查看提交图表。支持全部分支和当前分支切换，点击提交可查看作者、日期和哈希。安装 Git for Windows 后，可克隆、初始化、逐项暂存、提交、获取和推送。「提交并推送」优先提交已暂存内容，未暂存任何文件时会先确认是否纳入全部磁盘更改。获取不会自动合并。使用 Git 2.37 及以上版本时，面板首次推送会按 Git 默认远端配置自动设置上游分支。
+- **终端** 位于顶部菜单。点击打开内置 CMD，再次点击隐藏并保留会话。选中文字后按 Ctrl+C 复制，未选中时 Ctrl+C 中断命令。按 Ctrl+V 粘贴，也可用工具栏按钮或右键。启动目录优先使用当前项目，重启终端可切换到新项目。
+- **工作区** 默认显示点文件和隐藏目录，支持直接打开 .gitignore。重命名、删除可使用右键菜单或 F2、Delete。
 - **侧栏高度** 可拖动展开面板之间的横线调整，双击恢复默认比例。
 - **主题** 在「设置 → 外观」中点选预览。新增 One Dark、Dracula、Monokai、Nord、Solarized Light、GitHub Light。PDF 页面保留原色。
 - **默认完整编译** 工具栏初始模式、F5 和自动编译均使用完整流程（TeX → BibTeX → TeX → TeX）。仍可从下拉菜单手动选择快速编译或从头编译。

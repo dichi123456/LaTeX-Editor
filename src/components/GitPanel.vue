@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDocStore } from '../stores/docs'
+import GitGraph from './GitGraph.vue'
 import type { GitAction, GitResult } from '../types/git'
 
-const props = defineProps<{ projects: { name: string; path: string }[] }>()
+const props = defineProps<{ visible: boolean; projects: { name: string; path: string }[] }>()
 const docs = useDocStore()
-const open = defineModel<boolean>('open', { required: true })
-const project = ref('')
+const emit = defineEmits<{ hide: [] }>()
+const project = ref(docs.activeProject || '')
+const graphOpen = ref(true)
+const graphVersion = ref(0)
 const repo = ref<GitResult | null>(null)
 const cloning = ref(false)
 const url = ref('')
@@ -25,7 +28,7 @@ function describe(err: unknown) {
 
 async function refresh() {
   const id = ++sequence
-  if (!open.value || !project.value || busy.value) return
+  if (!props.visible || !project.value || busy.value) return
   try {
     const status = await window.electronAPI.git(project.value, 'status')
     if (id === sequence) repo.value = status
@@ -38,6 +41,7 @@ async function refresh() {
 }
 
 function reload() {
+  graphVersion.value++
   error.value = notice.value = ''
   void refresh()
 }
@@ -47,12 +51,12 @@ watch(() => props.projects, list => {
   if (!list.some(p => p.path === project.value)) project.value = docs.activeProject || ''
 })
 watch(project, () => { repo.value = null; reload() })
-watch(open, refresh)
+watch(() => props.visible, refresh, { immediate: true })
 onMounted(() => window.addEventListener('focus', refresh))
 onUnmounted(() => window.removeEventListener('focus', refresh))
 
-const labels = { init: '初始化', stage: '暂存', unstage: '取消暂存', commit: '提交', clone: '克隆', fetch: '获取', push: '推送' }
-async function run(action: Exclude<GitAction, 'status'>, value = '') {
+const labels = { init: '初始化', stage: '暂存', commitPush: '提交并推送', unstage: '取消暂存', commit: '提交', clone: '克隆', fetch: '获取', push: '推送' }
+async function run(action: Exclude<GitAction, 'status' | 'history'>, value = '') {
   if (busy.value) return
   let cwd = project.value
   if (action === 'push' && !confirm('确定推送当前分支到远端？\n' + repo.value?.branch)) return
@@ -61,13 +65,25 @@ async function run(action: Exclude<GitAction, 'status'>, value = '') {
   busy.value = labels[action] + '中…'
   error.value = notice.value = ''
   try {
+    if (action === 'commitPush') {
+      const snapshot = await window.electronAPI.git(cwd, 'status')
+      const all = snapshot.files || []
+      if (!all.length) throw new Error('没有可提交的更改')
+      const index = all.filter(f => ![' ', '?'].includes(f.index))
+      const scope = index.length ? '仅提交已暂存的内容' : '没有暂存文件，将提交仓库内全部已保存的更改'
+      const list = index.length ? index : all
+      const preview = list.slice(0, 12).map(f => f.path).join('\n') + (list.length > 12 ? '\n…' : '')
+      if (!confirm('提交并推送到远端？\n' + snapshot.root + '\n' + snapshot.branch +
+        '\n\n' + scope + '（' + list.length + ' 项）\n' + preview + '\n\n推送也会包含当前分支此前未推送的提交。')) return
+      value = JSON.stringify({ message: value, snapshot })
+    }
     if (action === 'clone') {
       const parent = await window.electronAPI.openFolder()
       if (!parent) return
       cwd = parent
     }
     const result = await window.electronAPI.git(cwd, action, value)
-    if (action === 'commit') drafts.value[cwd] = ''
+    if (action === 'commit' || action === 'commitPush') drafts.value[cwd] = ''
     if (action === 'clone' && result.root) {
       await docs.openOrAddWorkspace(result.root)
       project.value = result.root
@@ -75,23 +91,25 @@ async function run(action: Exclude<GitAction, 'status'>, value = '') {
       url.value = ''
       window.dispatchEvent(new Event('refresh-file-tree'))
     }
-    notice.value = result.message || ''
+    if (result.pushFailed) error.value = result.message || '推送失败'
+    else notice.value = result.message || ''
   } catch (err) {
     error.value = describe(err)
   } finally {
     busy.value = ''
+    if (['init', 'clone', 'commit', 'commitPush', 'push', 'fetch'].includes(action)) graphVersion.value++
     await refresh()
   }
 }
 </script>
 
 <template>
-  <section class="git" @keydown.stop>
-    <button class="heading" :aria-expanded="open" @click="open = !open">
-      <span class="arrow" :class="{ open }">▸</span> Git
+  <section class="git-dock" :class="{ compact: !graphOpen }" @keydown.stop>
+    <section class="git">
+    <div class="heading">更改
       <span v-if="files.length" class="count">{{ files.length }}</span>
-    </button>
-    <div v-if="open" class="body">
+    </div>
+    <div class="body">
       <fieldset :disabled="!!busy">
         <select v-if="projects.length > 1" v-model="project" :title="project" aria-label="Git 项目">
           <option v-for="p in projects" :key="p.path" :value="p.path">{{ p.name }} · {{ p.path }}</option>
@@ -108,8 +126,10 @@ async function run(action: Exclude<GitAction, 'status'>, value = '') {
         <template v-else-if="repo?.root">
           <div v-if="repo.root !== project" class="hint">仓库范围 {{ repo.root }}</div>
           <input v-model="drafts[project]" placeholder="提交说明" aria-label="提交说明" @keydown.ctrl.enter.prevent="staged.length && drafts[project]?.trim() && run('commit', drafts[project])" />
+          <button class="primary commit-push" :disabled="!files.length || !drafts[project]?.trim()"
+            @click="run('commitPush', drafts[project])">提交并推送</button>
           <div class="row">
-            <button class="primary" :disabled="!staged.length || !drafts[project]?.trim()" @click="run('commit', drafts[project])">提交 ({{ staged.length }})</button>
+            <button :disabled="!staged.length || !drafts[project]?.trim()" @click="run('commit', drafts[project])">提交 ({{ staged.length }})</button>
             <button title="获取远端更新，不合并" @click="run('fetch')">获取</button>
             <button @click="run('push')">推送</button>
           </div>
@@ -130,14 +150,18 @@ async function run(action: Exclude<GitAction, 'status'>, value = '') {
         </template>
       </fieldset>
     </div>
+    </section>
+    <GitGraph v-if="visible" v-model:open="graphOpen" :project="project" :projects="projects" :version="graphVersion" />
+    <button class="hide" title="隐藏 Git 面板" @click="emit('hide')">×</button>
   </section>
 </template>
 
 <style scoped>
-.git { display:flex; flex-direction:column; flex:none; min-height:26px; margin:0 10px;  font-size:12px; }
+.git-dock { display:grid; grid-template-columns:clamp(200px,32%,360px) minmax(160px,1fr) 24px; grid-template-rows:100%; min-height:0; height:100%; overflow:auto; }
+.git-dock.compact { grid-template-columns:minmax(200px,1fr) 75px 24px; }
+.hide { align-self:start; padding:3px; height:26px; }
+.git { display:flex; flex-direction:column; min-height:0; padding:0 9px; font-size:12px; border-right:1px solid var(--border); }
 .heading { display:flex; flex:none; align-items:center; gap:6px; height:26px; padding:0 2px; font-size:11px; font-weight:600; color:var(--sidebar-strong); }
-.arrow { width:12px; font-size:9px; font-weight:400; transition:transform .15s; }
-.arrow.open { transform:rotate(90deg); }
 .count,.caption,.hint { color:var(--text-secondary); font-size:11px; }
 .body { overflow:auto; overflow-wrap:anywhere; }
 fieldset,.stack { display:flex; flex-direction:column; gap:5px; min-width:0; padding:0 1px 8px; margin:0; border:none; }

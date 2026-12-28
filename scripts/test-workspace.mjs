@@ -1,7 +1,8 @@
 // Node 22.18+，仅使用临时本地仓库。
+import { graphRows } from '../src/utils/gitGraph.ts'
 import { runGit } from '../electron/workspace.ts'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -18,6 +19,7 @@ try {
   mkdirSync(dst)
   assert.deepEqual(await runGit(src, 'status'), {})
   await runGit(src, 'init')
+  assert.deepEqual((await runGit(src, 'history')).history, [])
   writeFileSync(join(src, name), 'v1')
   writeFileSync(join(src, 'other.tex'), 'other')
   await runGit(src, 'stage', name)
@@ -30,6 +32,13 @@ try {
   assert.equal((await runGit(src, 'status')).files.length, 2)
   const remote = join(base, 'remote.git')
   git(base, 'clone', '--bare', src, remote)
+  // 首次推送没有上游的分支，随后再次推送，确认跟踪关系不变。
+  git(src, 'remote', 'add', 'origin', remote)
+  git(src, 'switch', '-c', 'paper/revision')
+  await runGit(src, 'push')
+  assert.equal(git(src, 'rev-parse', '--abbrev-ref', '@{upstream}').trim(), 'origin/paper/revision')
+  await runGit(src, 'push')
+  assert.equal(git(remote, 'rev-parse', 'refs/heads/paper/revision'), git(src, 'rev-parse', 'HEAD'))
   const { root } = await runGit(dst, 'clone', remote)
   assert.equal((await runGit(root, 'status')).files.length, 0)
   writeFileSync(join(root, name), 'v3')
@@ -40,6 +49,56 @@ try {
   assert.equal(git(remote, 'show', 'HEAD:' + name), 'v3')
   await assert.rejects(runGit(src, 'stage', '../outside'))
   await assert.rejects(runGit(dst, 'clone', '--bad-option'))
+  writeFileSync(join(root, '.gitignore'), '*.aux\n')
+  writeFileSync(join(root, 'test.aux'), 'ignored')
+  writeFileSync(join(root, 'added.tex'), 'new')
+  const submit = async (message, snapshot = null) => runGit(root, 'commitPush',
+    JSON.stringify({ message, snapshot: snapshot || await runGit(root, 'status') }))
+  const before = await runGit(root, 'status')
+  await runGit(root, 'stage', 'added.tex')
+  await assert.rejects(submit('拒绝过期确认', before))
+  await submit('只提交暂存的文件')
+  assert.equal((await runGit(root, 'status')).files[0].path, '.gitignore')
+  assert.equal(git(remote, 'show', 'HEAD:added.tex'), 'new')
+  unlinkSync(join(root, 'added.tex'))
+  writeFileSync(join(root, name), 'v4')
+  mkdirSync(join(root, 'figs'))
+  writeFileSync(join(root, 'figs', '图 1.pdf'), 'test')
+  assert.equal((await submit('提交新增、修改和删除')).message, '已提交并推送')
+  assert.equal((await runGit(root, 'status')).files.length, 0)
+  assert.equal(git(remote, 'show', 'HEAD:' + name), 'v4')
+  assert.equal(git(remote, 'show', 'HEAD:figs/图 1.pdf'), 'test')
+  assert.equal(git(remote, 'ls-tree', '--name-only', 'HEAD', 'added.tex', 'test.aux'), '')
+  git(root, 'remote', 'set-url', 'origin', join(base, 'missing.git'))
+  writeFileSync(join(root, name), 'v5')
+  assert.equal((await submit('模拟远端不可用')).pushFailed, true)
+  assert.equal(git(root, 'show', 'HEAD:' + name), 'v5')
+  git(root, 'remote', 'set-url', 'origin', remote)
+  await runGit(root, 'push')
+  assert.equal(git(remote, 'show', 'HEAD:' + name), 'v5')
+  const primary = git(root, 'branch', '--show-current').trim()
+  git(root, 'switch', '-c', 'figures')
+  git(root, 'commit', '--allow-empty', '-m', '图例 | 中文')
+  git(root, 'tag', 'v-test')
+  git(root, 'switch', primary)
+  git(root, 'commit', '--allow-empty', '-m', '正文')
+  git(root, 'merge', '--no-ff', 'figures', '-m', '合并图例')
+  git(root, 'switch', '-c', 'other')
+  git(root, 'commit', '--allow-empty', '-m', '其他分支')
+  git(root, 'switch', primary)
+  const page = await runGit(root, 'history', 'all:2')
+  assert.equal(page.history.length, 2)
+  assert.equal(page.more, true)
+  const history = (await runGit(root, 'history', 'current:100')).history
+  assert.ok(history[0].head)
+  assert.equal(history[0].parents.length, 2)
+  assert.ok(!history.some(c => c.subject === '其他分支'))
+  assert.ok(history.find(c => c.subject === '图例 | 中文').refs.some(r => r.type === 'tag' && r.name === 'v-test'))
+  assert.ok(history.some(c => c.refs.some(r => r.type === 'remote' && r.name === 'origin/' + primary)))
+  const rows = graphRows(history)
+  assert.equal(rows[0].edges.length, 2)
+  assert.ok(rows.some(r => r.cx > 8))
+  assert.equal(rows.at(-1).cx, 8)
   console.log('Git tests passed')
 } finally {
   rmSync(base, { recursive: true, force: true })

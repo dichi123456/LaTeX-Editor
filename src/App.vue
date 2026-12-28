@@ -6,6 +6,7 @@ import { useConfigStore } from './stores/config'
 import Editor from './components/Editor.vue'
 import PdfViewer from './components/PdfViewer.vue'
 import FileTree from './components/FileTree.vue'
+import GitPanel from './components/GitPanel.vue'
 import TerminalPanel from './components/TerminalPanel.vue'
 import LogPanel from './components/LogPanel.vue'
 import StatusBar from './components/StatusBar.vue'
@@ -41,7 +42,8 @@ function cycleLayout() {
 }
 const panelOpen = ref(false)
 const terminalCreated = ref(false)
-const panelTab = ref<'problems' | 'output' | 'log' | 'terminal'>('log')
+const gitCreated = ref(false)
+const panelTab = ref<'problems' | 'output' | 'log' | 'terminal' | 'git'>('log')
 const distractionFree = ref(false)
 const editorWidth = ref(50)
 const panelHeight = ref(200)
@@ -834,7 +836,8 @@ function goWelcome() {
   forceWelcome.value = true
 }
 
-function onTogglePanel(tab: 'problems' | 'log' | 'output' | 'terminal') {
+function onTogglePanel(tab: 'problems' | 'log' | 'output' | 'terminal' | 'git') {
+  if (tab === 'git') gitCreated.value = true
   if (tab === 'terminal') terminalCreated.value = true
   if (panelOpen.value && panelTab.value === tab) {
     panelOpen.value = false
@@ -1077,6 +1080,9 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
           <button class="menu-btn" title="显示或隐藏内置终端"
             :class="{ active: panelOpen && panelTab === 'terminal' }"
             @click="onTogglePanel('terminal')">终端</button>
+          <button class="menu-btn" title="显示或隐藏 Git 与提交图表"
+            :class="{ active: panelOpen && panelTab === 'git' }"
+            @click="onTogglePanel('git')">Git</button>
           <button class="menu-btn" title="设置 (Ctrl+,)" @click="configStore.showSettings = true">设置</button>
           <button
             class="menu-btn"
@@ -1296,6 +1302,9 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
           <Transition name="panel-slide">
             <div v-show="panelOpen" class="panel-body" :style="{ height: panelHeight + 'px' }">
               <div class="panel-resize" @mousedown="startPanelResize"></div>
+              <GitPanel v-if="gitCreated" v-show="panelTab === 'git'"
+                :visible="panelOpen && panelTab === 'git'" :projects="docStore.projects"
+                @hide="panelOpen = false" />
               <TerminalPanel
                 v-if="terminalCreated"
                 v-show="panelTab === 'terminal'"

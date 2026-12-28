@@ -15,6 +15,8 @@ interface Window {
   electronAPI: {
     git: (cwd: string, action: import('./types/git').GitAction, value?: string) => Promise<import('./types/git').GitResult>
     terminal: {
+      copy(text: string): void
+      readClipboard(): string
       open(root: string | null, file: string | null, cols: number, rows: number): Promise<string>
       input(data: string): void
       resize(cols: number, rows: number): void
@@ -28,7 +30,7 @@ interface Window {
     writeFile: (filePath: string, content: string) => Promise<boolean>
     writeBinaryFile: (filePath: string, base64: string) => Promise<boolean>
     readPdf: (filePath: string) => Promise<string | null>
-    listDir: (dirPath: string) => Promise<DirEntry[]>
+    listDir: (dirPath: string, expanded?: string[]) => Promise<DirEntry[]>
     createFile: (dirPath: string, fileName: string) => Promise<string | null>
     createDir: (dirPath: string, dirName: string) => Promise<string | null>
     deleteFile: (filePath: string) => Promise<boolean>

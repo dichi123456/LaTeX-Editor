@@ -114,15 +114,18 @@ const TEX_EXTENSIONS = new Set([
   '.svg', '.eps', '.log', '.aux'
 ])
 
-export function listDirectory(dirPath: string, depth = 0): DirEntry[] {
-  if (depth > 6) return []
+// 只有工作区传入展开列表。主文件探测和文献、图片扫描保持原来的过滤范围。
+const LAZY_DIRS = new Set(['.git', '.hg', '.svn', '.vs', '.cache', '.venv'])
+export function listDirectory(dirPath: string, depth = 0, expanded?: ReadonlySet<string>, lazy = false): DirEntry[] {
+  if (!expanded && depth > 6) return []
 
   let entries: DirEntry[] = []
   try {
     const items = readdirSync(dirPath, { withFileTypes: true })
     for (const item of items) {
-      if (item.name.startsWith('.') && item.name !== '.latexmkrc') continue
-      if (item.isDirectory() && IGNORE_DIRS.has(item.name)) continue
+      const dot = item.name.startsWith('.')
+      if (!expanded && dot && item.name !== '.latexmkrc') continue
+      if (item.isDirectory() && IGNORE_DIRS.has(item.name) && !(dot && expanded)) continue
 
       const fullPath = join(dirPath, item.name)
       const entry: DirEntry = {
@@ -132,7 +135,10 @@ export function listDirectory(dirPath: string, depth = 0): DirEntry[] {
       }
 
       if (item.isDirectory()) {
-        entry.children = listDirectory(fullPath, depth + 1)
+        const onDemand = lazy || depth >= 6 || LAZY_DIRS.has(item.name.toLowerCase())
+        if (!expanded || !onDemand || expanded.has(fullPath)) {
+          entry.children = listDirectory(fullPath, depth + 1, expanded, onDemand)
+        }
       }
 
       entries.push(entry)

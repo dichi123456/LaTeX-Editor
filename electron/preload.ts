@@ -1,4 +1,4 @@
-import { ipcRenderer, contextBridge } from 'electron'
+import { ipcRenderer, contextBridge, clipboard } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { DirEntry } from './file'
 import type { CompileOptions, CompileResult } from './compiler'
@@ -8,6 +8,8 @@ import type { AppConfig } from './config'
 const api = {
   git: (cwd: string, action: string, value?: string) => ipcRenderer.invoke('workspace-git', cwd, action, value),
   terminal: {
+    copy: (text: string) => clipboard.writeText(text),
+    readClipboard: () => clipboard.readText(),
     open: (root: string | null, file: string | null, cols: number, rows: number) =>
       ipcRenderer.invoke('terminal-open', root, file, cols, rows),
     input: (data: string) => ipcRenderer.send('terminal-input', data),
@@ -30,7 +32,7 @@ const api = {
     ipcRenderer.invoke('write-file', filePath, content),
   writeBinaryFile: (filePath: string, base64: string): Promise<boolean> =>
     ipcRenderer.invoke('write-binary-file', filePath, base64),
-  listDir: (dirPath: string): Promise<DirEntry[]> => ipcRenderer.invoke('list-dir', dirPath),
+  listDir: (dirPath: string, expanded?: string[]): Promise<DirEntry[]> => ipcRenderer.invoke('list-dir', dirPath, expanded),
   createFile: (dirPath: string, fileName: string): Promise<string | null> =>
     ipcRenderer.invoke('create-file', dirPath, fileName),
   createDir: (dirPath: string, dirName: string): Promise<string | null> =>

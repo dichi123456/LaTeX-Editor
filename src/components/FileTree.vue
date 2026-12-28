@@ -4,7 +4,6 @@ import { useDocStore } from '../stores/docs'
 import { useCompileStore } from '../stores/compile'
 import TreeNode from './TreeNode.vue'
 import SidebarDivider from './SidebarDivider.vue'
-import GitPanel from './GitPanel.vue'
 import Outline from './Outline.vue'
 import type { DirEntry } from '../types'
 
@@ -43,32 +42,13 @@ const dropTargetPath = ref<string | null>(null)
 const extraOpen = ref<Set<string>>(new Set())
 /** 大纲默认展开，始终跟随当前打开的 .tex */
 const showOutline = ref(true)
-const gitOpen = ref(false)
-
-// 分别记住各展开组合的高度比例，切换布局和窗口大小时保留相对尺寸。
-type Pane = 'tree' | 'git' | 'outline'
-const defaults = { tree: 48, git: 32, outline: 20 }
-const layoutKey = computed(() => 'moling.sidebar.' +
-  [projectsSectionOpen.value, gitOpen.value, showOutline.value].map(Number).join(''))
-const weights = ref({ ...defaults })
-watch(layoutKey, key => {
-  const values = (localStorage.getItem(key) || '').split(',').map(Number)
-  weights.value = values.length === 3 && values.every(n => n >= 0 && n <= 100) &&
-    Math.abs(values[0] + values[1] + values[2] - 100) < 0.001
-    ? { tree: values[0], git: values[1], outline: values[2] } : { ...defaults }
-}, { immediate: true })
-
-function resizePanes(upper: Pane, lower: Pane, fraction: number) {
-  const w = weights.value
-  const sum = w[upper] + w[lower]
-  w[upper] = sum * Math.min(0.99, Math.max(0.01, fraction))
-  w[lower] = sum - w[upper]
-  localStorage.setItem(layoutKey.value, [w.tree, w.git, w.outline].join(','))
-}
-
-function resetPanes() {
-  weights.value = { ...defaults }
-  localStorage.removeItem(layoutKey.value)
+// 沿用旧版工作区和大纲展开、Git 收起时的高度比例。
+const layoutKey = 'moling.sidebar.101'
+const [treeWeight, , outlineWeight] = (localStorage.getItem(layoutKey) || '48,32,20').split(',').map(Number)
+const treeShare = ref(treeWeight > 0 && outlineWeight > 0 ? treeWeight / (treeWeight + outlineWeight) : 48 / 68)
+function resizeSidebar(fraction: number) {
+  treeShare.value = Math.min(0.99, Math.max(0.01, fraction))
+  localStorage.setItem(layoutKey, [68 * treeShare.value, 32, 68 * (1 - treeShare.value)].join(','))
 }
 const treeFocused = ref(false)
 const treeScrollRef = ref<HTMLElement | null>(null)
@@ -85,33 +65,7 @@ const workspaceName = computed(() => {
   return parts[parts.length - 1] || docStore.projectRoot
 })
 
-/** 多项目列表：按 projectOrder 排序，不分主次 */
-const projectList = computed<Array<{ path: string; name: string; isMain: boolean }>>(() => {
-  // 依赖 root/extra 变化；order 在 store 方法里维护
-  const order = docStore.projectOrder
-  const known = new Map<string, boolean>()
-  if (docStore.projectRoot) known.set(docStore.projectRoot, true)
-  for (const f of docStore.extraFolders) {
-    if (!known.has(f)) known.set(f, false)
-  }
-
-  const list: Array<{ path: string; name: string; isMain: boolean }> = []
-  const seen = new Set<string>()
-  for (const path of order) {
-    if (!known.has(path) || seen.has(path)) continue
-    seen.add(path)
-    list.push({
-      path,
-      name: folderName(path),
-      isMain: path === docStore.projectRoot
-    })
-  }
-  for (const [path, isMain] of known) {
-    if (seen.has(path)) continue
-    list.push({ path, name: folderName(path), isMain })
-  }
-  return list
-})
+const projectList = computed(() => docStore.projects)
 
 function toggleProjectsSection() {
   projectsSectionOpen.value = !projectsSectionOpen.value
@@ -338,14 +292,7 @@ async function onTreeKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter') {
     e.preventDefault()
     const entries = selectedEntries()
-    if (entries.length === 1) {
-      const e0 = entries[0]
-      if (docStore.extraFolders.some((f) => e0.path.startsWith(f))) {
-        void openExtraEntry(e0)
-      } else {
-        void openEntry(e0)
-      }
-    }
+    if (entries.length === 1) void openEntry(entries[0])
     return
   }
 
@@ -500,14 +447,7 @@ function onTreeItemClick(entry: DirEntry, event?: MouseEvent) {
   } else {
     setSingleSelect(entry.path)
   }
-  const inExtra = docStore.extraFolders.some(
-    (f) => entry.path === f || entry.path.startsWith(f + '\\') || entry.path.startsWith(f + '/')
-  )
-  if (inExtra) {
-    void openExtraEntry(entry)
-  } else {
-    void openEntry(entry)
-  }
+  void openEntry(entry)
 }
 
 async function loadTree() {
@@ -515,15 +455,15 @@ async function loadTree() {
     tree.value = []
     return
   }
-  tree.value = await window.electronAPI.listDir(docStore.projectRoot)
+  tree.value = await window.electronAPI.listDir(docStore.projectRoot, [...expanded.value])
   // 加载附加文件夹
   for (const folder of docStore.extraFolders) {
-    extraTrees.value.set(folder, await window.electronAPI.listDir(folder))
+    extraTrees.value.set(folder, await window.electronAPI.listDir(folder, [...expanded.value]))
   }
 }
 
 async function loadExtraTree(folder: string) {
-  extraTrees.value.set(folder, await window.electronAPI.listDir(folder))
+  extraTrees.value.set(folder, await window.electronAPI.listDir(folder, [...expanded.value]))
   extraTrees.value = new Map(extraTrees.value)
 }
 
@@ -545,6 +485,8 @@ function toggleDir(path: string) {
     expanded.value.delete(path)
   } else {
     expanded.value.add(path)
+    const entry = findEntryAny(path)
+    if (entry?.isDirectory && !entry.children) void loadTree()
   }
   expanded.value = new Set(expanded.value)
 }
@@ -563,23 +505,8 @@ async function openEntry(entry: DirEntry) {
     compileStore.openPdfTab(entry.path)
     return
   }
-  if (/\.(tex|bib|sty|cls|md|txt|bbl|bst|dtx|ins|ltx|json|yaml|yml|toml|in|log|toc|aux|out)$/i.test(entry.name)) {
+  if (/\.(tex|bib|sty|cls|md|txt|bbl|bst|dtx|ins|ltx|json|yaml|yml|toml|in|log|toc|aux|out|gitignore|gitattributes|gitmodules|latexmkrc|editorconfig|env|ini|conf|cfg)$/i.test(entry.name)) {
     await docStore.openFile(entry.path)
-  }
-}
-
-function openExtraEntry(entry: DirEntry) {
-  if (entry.isDirectory) {
-    toggleDir(entry.path)
-    return
-  }
-  selectedPath.value = entry.path
-  if (/\.pdf$/i.test(entry.name)) {
-    compileStore.openPdfTab(entry.path)
-    return
-  }
-  if (/\.(tex|bib|sty|cls|md|txt|bbl|bst|dtx|ins|ltx|json|yaml|yml|toml|in|log|toc|aux|out)$/i.test(entry.name)) {
-    void docStore.openFile(entry.path)
   }
 }
 
@@ -872,7 +799,7 @@ function filterEntries(list: DirEntry[]): DirEntry[] {
   const out: DirEntry[] = []
   for (const e of list) {
     if (!matchesFilter(e)) continue
-    if (e.isDirectory && e.children) {
+    if (e.isDirectory && e.children && !e.name.toLowerCase().includes(filterQuery.value.trim().toLowerCase())) {
       out.push({ ...e, children: filterEntries(e.children) })
     } else {
       out.push(e)
@@ -886,7 +813,7 @@ watch(filterQuery, (q) => {
   if (!q.trim()) return
   const walk = (list: DirEntry[]) => {
     for (const e of list) {
-      if (e.isDirectory && matchesFilter(e)) {
+      if (e.isDirectory && e.children && matchesFilter(e)) {
         expanded.value.add(e.path)
         if (e.children) walk(e.children)
       }
@@ -1182,8 +1109,8 @@ function onCloseAllMenus() {
 watch(
   () => docStore.projectRoot,
   () => {
-    loadTree()
     expanded.value.clear()
+    loadTree()
     workspaceOpen.value = true
     projectsSectionOpen.value = true
     docStore.syncOrderFromStores()
@@ -1281,7 +1208,7 @@ onUnmounted(() => {
       ref="treeScrollRef"
       class="tree-scroll"
       :data-pane="projectsSectionOpen ? 'tree' : undefined"
-      :style="{ flexGrow: weights.tree }"
+      :style="{ flexGrow: showOutline ? treeShare : 1 }"
       tabindex="0"
       @contextmenu="onContextMenu"
       @focus="onTreeFocus"
@@ -1416,8 +1343,6 @@ onUnmounted(() => {
                 :icon-for="iconFor"
                 @toggle="toggleDir"
                 @open="(e: DirEntry, ev?: MouseEvent) => onTreeItemClick(e, ev)"
-                @delete="deleteEntry"
-                @start-rename="startRename"
                 @confirm-rename="confirmRename"
                 @update-rename="(v: string) => (renameValue = v)"
                 @set-main="onSetMain"
@@ -1441,8 +1366,6 @@ onUnmounted(() => {
                 :icon-for="iconFor"
                 @toggle="toggleDir"
                 @open="(e: DirEntry, ev?: MouseEvent) => onTreeItemClick(e, ev)"
-                @delete="deleteEntry"
-                @start-rename="startRename"
                 @confirm-rename="confirmRename"
                 @update-rename="(v: string) => (renameValue = v)"
                 @set-main="onSetMain"
@@ -1566,19 +1489,12 @@ onUnmounted(() => {
       </div>
     </Teleport>
 
-    <SidebarDivider v-if="projectsSectionOpen && gitOpen" label="工作区与 Git"
-      @resize="resizePanes('tree', 'git', $event)" @reset="resetPanes" />
-    <GitPanel v-model:open="gitOpen" :projects="projectList"
-      :data-pane="gitOpen ? 'git' : undefined"
-      :style="gitOpen ? { flexGrow: weights.git } : undefined" />
-
-    <SidebarDivider v-if="showOutline && (projectsSectionOpen || gitOpen)"
-      :label="gitOpen ? 'Git 与大纲' : '工作区与大纲'"
-      @resize="resizePanes(gitOpen ? 'git' : 'tree', 'outline', $event)" @reset="resetPanes" />
+    <SidebarDivider v-if="projectsSectionOpen && showOutline" label="工作区与大纲"
+      @resize="resizeSidebar" @reset="resizeSidebar(48 / 68)" />
 
     <!-- 大纲面板：跟随当前打开的 .tex，切换标签自动同步 -->
     <div class="outline-section" :data-pane="showOutline ? 'outline' : undefined"
-      :style="showOutline ? { flexGrow: weights.outline } : undefined">
+      :style="showOutline ? { flexGrow: projectsSectionOpen ? 1 - treeShare : 1 } : undefined">
       <button class="outline-toggle" @click="showOutline = !showOutline" title="折叠 / 展开大纲">
         <span class="outline-arrow" :class="{ open: showOutline }" aria-hidden="true">▸</span>
         <span>大纲</span>

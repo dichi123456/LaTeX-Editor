@@ -10,7 +10,7 @@ const configStore = useConfigStore()
 
 const props = defineProps<{
   panelOpen?: boolean
-  panelTab?: 'problems' | 'output' | 'log' | 'terminal'
+  panelTab?: 'problems' | 'output' | 'log' | 'terminal' | 'git'
   errorCount?: number
   warningCount?: number
 }>()

@@ -32,6 +32,42 @@ const running = ref(false)
 const starting = ref(false)
 let unsubscribe: (() => void) | undefined
 
+const selected = ref(false)
+
+function copySelection() {
+  if (!term.hasSelection()) return
+  api.copy(term.getSelection())
+  term.clearSelection()
+  term.focus()
+}
+
+function pasteText(text: string) {
+  if (!running.value || !text) return
+  term.focus()
+  // 避免复制命令时带入行尾换行，导致用户还未确认就执行。
+  const input = text.replace(/[\r\n]+$/, '')
+  if (/[\r\n]/.test(input) && !confirm('粘贴多行内容可能会立即执行命令。继续粘贴？\n\n' + input.slice(0, 300))) return
+  if (input) term.paste(input)
+}
+
+function pasteClipboard() {
+  pasteText(api.readClipboard())
+}
+
+function onShortcut(e: KeyboardEvent) {
+  if (e.altKey || e.isComposing) return
+  const key = e.key.toLowerCase()
+  const copy = e.ctrlKey && (key === 'c' || key === 'insert')
+  const paste = (e.ctrlKey && key === 'v') || (e.shiftKey && key === 'insert')
+  // 没有选区的 Ctrl+C 交给终端中断前台程序。
+  if (!paste && !(copy && (term.hasSelection() || e.shiftKey))) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.repeat) return
+  if (paste) pasteClipboard()
+  else copySelection()
+}
+
 function resize() {
   if (host.value?.clientWidth && host.value.clientHeight) fit.fit()
 }
@@ -64,15 +100,9 @@ onMounted(() => {
     term.write(data)
     if (exited) running.value = false
   })
+  term.onSelectionChange(() => { selected.value = term.hasSelection() })
   term.onData(data => { if (running.value) api.input(data) })
   term.onResize(({ cols, rows }) => { if (running.value) api.resize(cols, rows) })
-  term.attachCustomKeyEventHandler(event => {
-    if (event.ctrlKey && event.key.toLowerCase() === 'c' && term.hasSelection()) {
-      if (event.type === 'keydown') void navigator.clipboard.writeText(term.getSelection())
-      return false
-    }
-    return true
-  })
   void start()
 })
 onBeforeUnmount(() => {
@@ -88,11 +118,17 @@ onBeforeUnmount(() => {
     <header>
       <strong>终端</strong>
       <span :title="'启动目录 ' + cwd">{{ running ? 'CMD' : '已退出' }} · {{ cwd }}</span>
+      <button :disabled="!selected" title="复制选中内容 (Ctrl+C / Ctrl+Shift+C)" @mousedown.prevent @click="copySelection">复制</button>
+      <button :disabled="!running" title="粘贴 (Ctrl+V / Ctrl+Shift+V)" @mousedown.prevent @click="pasteClipboard">粘贴</button>
       <button @click="term.clear(); term.focus()">清屏</button>
       <button :disabled="starting" @click="start">{{ running ? '重启' : '启动' }}</button>
       <button title="隐藏终端，保留会话" @click="$emit('hide')">×</button>
     </header>
-    <div ref="host" class="terminal-host"></div>
+    <div ref="host" class="terminal-host"
+      @keydown.capture="onShortcut"
+      @paste.capture.stop.prevent="pasteText($event.clipboardData?.getData('text/plain') ?? api.readClipboard())"
+      @contextmenu.capture.stop.prevent="term.hasSelection() ? copySelection() : pasteClipboard()"
+    ></div>
   </section>
 </template>
 
