@@ -13,6 +13,14 @@ declare module '*.svg' {
 
 interface Window {
   electronAPI: {
+    git: (cwd: string, action: import('./types/git').GitAction, value?: string) => Promise<import('./types/git').GitResult>
+    terminal: {
+      open(root: string | null, file: string | null, cols: number, rows: number): Promise<string>
+      input(data: string): void
+      resize(cols: number, rows: number): void
+      close(): void
+      listen(callback: (data: string, exited: boolean) => void): () => void
+    }
     // 文件
     openFile: () => Promise<string | null>
     openFolder: () => Promise<string | null>
@@ -155,7 +163,7 @@ interface AppConfig {
   autoSave: boolean
   autoSaveInterval: number
   autoCompile: boolean
-  theme: 'light' | 'dark' | 'system'
+  theme: import('./themes').ThemeName
   texlivePath: string
   showLineNumbers: boolean
   fontSize: number

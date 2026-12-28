@@ -270,6 +270,8 @@ onUnmounted(() => {
   font-size: 13px;
 }
 .log-header {
+  flex-wrap: wrap;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -278,6 +280,7 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .log-tabs {
+  flex-wrap: wrap;
   display: flex;
   gap: 2px;
 }

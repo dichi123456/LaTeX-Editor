@@ -10,6 +10,7 @@ export interface CompileIssue {
 }
 
 export type CompileMode = 'quick' | 'full' | 'clean'
+export const DEFAULT_COMPILE_MODE: CompileMode = 'full'
 
 export interface PdfTab {
   id: string
@@ -64,7 +65,7 @@ export const useCompileStore = defineStore('compile', () => {
     engine: string,
     extraArgs: string[],
     timeoutSec: number,
-    mode: CompileMode = 'quick'
+    mode: CompileMode = DEFAULT_COMPILE_MODE
   ): Promise<boolean> {
     if (isCompiling.value) {
       liveLog.value += '[编译] 已有编译任务进行中，本次请求已忽略。可先取消再重试。\n'

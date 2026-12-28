@@ -1,4 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, nativeImage } from 'electron'
+import { registerTerminal } from './terminal'
+import { runGit } from './workspace'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import * as path from 'path'
@@ -199,6 +201,9 @@ function sendMenu(action: string): void {
 // ========== IPC Handlers ==========
 
 // TeX Live
+ipcMain.handle('workspace-git', (_, cwd, action, value) => runGit(cwd, action, value))
+registerTerminal(() => mainWindow)
+
 ipcMain.handle('detect-texlive', async () => {
   const config = await loadConfig()
   return detectTexLive(config.texlivePath || null)

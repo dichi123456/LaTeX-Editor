@@ -1,3 +1,4 @@
+import { themeIds, themeMode, themeNames, type ThemeName } from '../themes'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Ref } from 'vue'
@@ -9,18 +10,14 @@ export const useConfigStore = defineStore('config', () => {
   let mediaQuery: MediaQueryList | null = null
   let mediaListener: ((e: MediaQueryListEvent) => void) | null = null
 
-  const resolvedTheme = computed<'light' | 'dark'>(() => {
-    const t = config.value?.theme || 'dark'
-    if (t === 'system') {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-    }
-    return t === 'dark' ? 'dark' : 'light'
-  })
+  const systemDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const selected = computed(() => config.value?.theme || 'dark')
+  const resolvedTheme = computed(() => themeMode(selected.value, systemDark.value))
 
   async function load(): Promise<void> {
     try {
       config.value = await window.electronAPI.loadConfig()
-      if (!config.value.theme) {
+      if (!themeIds.includes(config.value.theme)) {
         config.value.theme = 'dark'
       }
       console.log('[config store] loaded:', JSON.stringify(config.value).slice(0, 300))
@@ -40,7 +37,7 @@ export const useConfigStore = defineStore('config', () => {
     Object.assign(config.value, partial)
     console.log('[config store] saving theme =', config.value.theme, 'showLineNumbers =', config.value.showLineNumbers)
     try {
-      const ok = await window.electronAPI.saveConfig(config.value)
+      const ok = await window.electronAPI.saveConfig(JSON.parse(JSON.stringify(config.value)))
       console.log('[config store] save result:', ok)
     } catch (err) {
       console.error('[config store] save failed:', err)
@@ -50,9 +47,10 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
-  function applyTheme(): void {
-    const resolved = resolvedTheme.value
+  function applyTheme(id: ThemeName = selected.value): void {
+    const resolved = themeMode(id, systemDark.value)
     const el = document.documentElement
+    el.dataset.palette = id
     el.setAttribute('data-theme', resolved)
     el.classList.remove('theme-light', 'theme-dark')
     el.classList.add(`theme-${resolved}`)
@@ -65,7 +63,8 @@ export const useConfigStore = defineStore('config', () => {
       mediaQuery.removeEventListener('change', mediaListener)
     }
     mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-    mediaListener = () => {
+    mediaListener = event => {
+      systemDark.value = event.matches
       if (config.value?.theme === 'system') {
         applyTheme()
       }
@@ -74,30 +73,24 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   function toggleTheme(): void {
-    const order: Array<'light' | 'dark' | 'system'> = ['light', 'dark', 'system']
-    const current = config.value?.theme || 'dark'
-    const idx = Math.max(0, order.indexOf(current))
-    const next = order[(idx + 1) % order.length]
-    console.log('[config store] toggleTheme:', current, '→', next)
-    save({ theme: next })
+    const index = themeIds.indexOf(selected.value)
+    void save({ theme: themeIds[(index + 1) % themeIds.length] })
   }
 
   function themeIcon(): string {
-    const t = config.value?.theme || 'dark'
-    if (t === 'system') return '🖥'
-    return t === 'dark' ? '☀' : '☾'
+    if (selected.value === 'system') return '🖥'
+    return resolvedTheme.value === 'dark' ? '☀' : '☾'
   }
 
   function themeLabel(): string {
-    const t = config.value?.theme || 'dark'
-    if (t === 'system') return '跟随系统'
-    return t === 'dark' ? '深色' : '浅色'
+    return themeNames[selected.value]
   }
 
   return {
     config,
     showSettings,
     resolvedTheme,
+    systemDark,
     themeVersion,
     load,
     save,

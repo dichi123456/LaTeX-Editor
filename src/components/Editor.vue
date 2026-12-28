@@ -78,25 +78,25 @@ let currentTabId: string | null = null
 
 const highlightStyle = HighlightStyle.define([
   { tag: t.comment, color: 'var(--text-tertiary)', fontStyle: 'italic' },
-  { tag: t.keyword, color: '#c678dd' },
+  { tag: t.keyword, color: 'var(--syntax-keyword)' },
   { tag: t.operator, color: 'var(--text-primary)' },
-  { tag: t.string, color: '#98c379' },
-  { tag: t.number, color: '#d19a66' },
-  { tag: t.definition(t.variableName), color: '#61afef' },
-  { tag: t.function(t.variableName), color: '#61afef' },
-  { tag: t.typeName, color: '#e5c07b' },
-  { tag: t.propertyName, color: '#e06c75' },
-  { tag: t.className, color: '#e5c07b' },
-  { tag: t.invalid, color: '#f44747' },
-  { tag: t.meta, color: '#c678dd' },
+  { tag: t.string, color: 'var(--syntax-string)' },
+  { tag: t.number, color: 'var(--syntax-number)' },
+  { tag: t.definition(t.variableName), color: 'var(--syntax-function)' },
+  { tag: t.function(t.variableName), color: 'var(--syntax-function)' },
+  { tag: t.typeName, color: 'var(--syntax-type)' },
+  { tag: t.propertyName, color: 'var(--syntax-property)' },
+  { tag: t.className, color: 'var(--syntax-type)' },
+  { tag: t.invalid, color: 'var(--error)' },
+  { tag: t.meta, color: 'var(--syntax-keyword)' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.strong, fontWeight: 'bold' },
-  { tag: t.link, color: '#61afef', textDecoration: 'underline' },
+  { tag: t.link, color: 'var(--syntax-function)', textDecoration: 'underline' },
   { tag: t.heading1, fontWeight: 'bold', fontSize: '1.3em' },
   { tag: t.heading2, fontWeight: 'bold', fontSize: '1.2em' },
   { tag: t.heading3, fontWeight: 'bold', fontSize: '1.1em' },
-  { tag: t.processingInstruction, color: '#c678dd' },
-  { tag: t.escape, color: '#56b6c2' }
+  { tag: t.processingInstruction, color: 'var(--syntax-keyword)' },
+  { tag: t.escape, color: 'var(--syntax-escape)' }
 ])
 
 // 自定义 LaTeX 流式语言（轻量高亮）
@@ -758,21 +758,6 @@ watch(
   }
 )
 
-// 主题变化时强制重建编辑器
-watch(
-  () => configStore.themeVersion,
-  async () => {
-    if (!view) return
-    const sel = view.state.selection.main
-    if (currentTabId) {
-      cursorPositions.set(currentTabId, { anchor: sel.anchor, head: sel.head })
-    }
-    await nextTick()
-    destroyEditor()
-    createEditor()
-  }
-)
-
 function onJump(e: Event) {
   const detail = (e as CustomEvent).detail
   if (detail?.line) jumpToLine(detail.line)
@@ -1310,12 +1295,11 @@ onUnmounted(() => {
   position: relative;
 }
 
-/* 搜索/替换面板：位于毛玻璃工具栏下方（工具栏 top8 + 高约32 + 间距） */
+/* 搜索/替换面板：位于毛玻璃工具栏下方 */
 .search-panel {
-  position: absolute;
-  top: 50px;
-  left: calc(36px + 14px + 1px + 8px);
-  right: 10px;
+  position: relative;
+  margin: 4px 10px;
+  flex-shrink: 0;
   z-index: 50;
   background: var(--glass-fill);
   backdrop-filter: blur(14px) saturate(1.4);

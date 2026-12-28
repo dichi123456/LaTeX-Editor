@@ -259,6 +259,13 @@ export const useDocStore = defineStore('doc', () => {
     tabs,
     activeTabId,
     activeTab,
+    activeProject: computed(() => {
+      const normalize = (p: string) => p.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')
+      const file = normalize(activeTab.value?.path || '')
+      return [projectRoot.value, ...extraFolders.value]
+        .filter((p): p is string => !!p && file.startsWith(normalize(p) + '/'))
+        .sort((a, b) => b.length - a.length)[0] || projectRoot.value
+    }),
     projectRoot,
     extraFolders,
     projectOrder,

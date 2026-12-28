@@ -9,7 +9,7 @@ export interface AppConfig {
   autoSave: boolean
   autoSaveInterval: number
   autoCompile: boolean
-  theme: 'light' | 'dark' | 'system'
+  theme: import('../src/themes').ThemeName
   texlivePath: string
   showLineNumbers: boolean
   fontSize: number
