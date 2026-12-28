@@ -16,6 +16,18 @@
 
 ---
 
+## 本分支新增功能
+
+本项目基于 [dichi123456/LaTeX-Editor](https://github.com/dichi123456/LaTeX-Editor) 的墨灵TeX 桌面版开发。
+
+- **Git** 在工作区与大纲之间。安装 Git for Windows 后，可克隆、初始化、逐项暂存、提交、获取和推送。提交仅包含已暂存的磁盘内容。获取不会自动合并。
+- **终端** 位于顶部菜单。点击打开内置 CMD，再次点击隐藏并保留会话。启动目录优先使用当前项目，重启终端可切换到新项目。
+- **侧栏高度** 可拖动展开面板之间的横线调整，双击恢复默认比例。
+- **主题** 在「设置 → 外观」中点选预览。新增 One Dark、Dracula、Monokai、Nord、Solarized Light、GitHub Light。PDF 页面保留原色。
+- **编辑与预览** 两侧工具栏按实际高度占位，窄窗口换行时也不会盖住第一行。
+
+下方 v2.0.2 下载链接指向上游版本。体验本分支功能请按「开发」部分从源码构建。
+
 ## 为什么选择 墨灵TeX？
 
 对比 Overleaf、TeXstudio 等主流工具，本编辑器在以下方面提供了独特价值：
@@ -89,7 +101,7 @@
 
 ### 下载安装
 
-从 [Releases](../../releases) 下载最新版本：
+从 [上游 Releases](https://github.com/dichi123456/LaTeX-Editor/releases) 下载原版：
 
 - **安装版**：`MolingTeX-Setup-2.0.2.exe` — 双击安装
 - **便携版**：`MolingTeX-2.0.2-win.zip` — 解压即用
@@ -148,7 +160,7 @@
 
 ```bash
 # 克隆仓库
-git clone https://github.com/dichi123456/LaTeX-Editor.git
+git clone https://github.com/lyzcmdxz/LaTeX-Editor.git
 cd LaTeX-Editor
 
 # 安装依赖
@@ -193,7 +205,7 @@ pnpm build:win
 
 ## 许可证
 
-[MIT](LICENSE)
+上游项目在 `package.json` 中标注 MIT。本分支基于的上游提交未附单独的 LICENSE 文件。
 
 ---
 

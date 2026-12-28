@@ -749,7 +749,7 @@ onUnmounted(() => {
       <span v-else class="pdf-tabs-placeholder">PDF 预览</span>
     </div>
 
-    <!-- 悬浮毛玻璃工具栏（不与编辑器共用） -->
+    <!-- PDF 工具栏按实际行数占位 -->
     <div class="pdf-stage">
       <div class="pdf-toolbar glass-toolbar">
       <!-- 编译：固定 75% 编译 + 25% 下拉三角；进度不改按钮文案 -->
@@ -839,7 +839,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 主体：大纲侧栏 + PDF 内容（真悬浮，不预留高度） -->
+    <!-- 主体：大纲侧栏 + PDF 内容 -->
     <div class="pdf-main">
       <!-- 大纲侧栏 -->
       <aside v-if="showOutline && outline.length > 0" class="pdf-outline-panel">
@@ -984,7 +984,7 @@ onUnmounted(() => {
   height: 100%;
 }
 
-/* PDF 舞台：毛玻璃工具条悬浮在内容上方 */
+/* PDF 舞台：工具栏与滚动区纵向排列 */
 .pdf-stage {
   position: relative;
   flex: 1;
@@ -993,8 +993,11 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
-/* 工具栏定位/毛玻璃见全局 .glass-toolbar — 不可 overflow:hidden，否则编译下拉菜单被裁掉 */
-.pdf-toolbar {
+/* 保留毛玻璃效果，窄窗换行时工具栏也不遮挡正文。 */
+.pdf-toolbar.glass-toolbar {
+  position: relative;
+  inset: auto;
+  margin: 8px 10px 0;
   flex-wrap: wrap;
   overflow: visible;
 }
@@ -1187,7 +1190,7 @@ onUnmounted(() => {
 .page-total { font-size: 12px; color: var(--text-secondary); min-width: 32px; }
 .zoom-info { font-size: 12px; color: var(--text-secondary); min-width: 36px; text-align: center; }
 
-/* 主体：大纲 + 内容（玻璃条已由 .glass-float-body 留位） */
+/* 主体：大纲 + 内容 */
 .pdf-main {
   display: flex;
   flex: 1;
@@ -1241,6 +1244,7 @@ onUnmounted(() => {
 
 /* 内容区 */
 .pdf-scroll-container {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   overflow-x: auto;

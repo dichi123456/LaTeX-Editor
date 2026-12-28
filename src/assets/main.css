@@ -4,6 +4,13 @@
 :root,
 .theme-dark,
 [data-theme="dark"] {
+  --syntax-keyword: #c678dd;
+  --syntax-string: #98c379;
+  --syntax-number: #d19a66;
+  --syntax-function: #61afef;
+  --syntax-type: #e5c07b;
+  --syntax-property: #e06c75;
+  --syntax-escape: #56b6c2;
   --bg-primary: #1e1e2e;
   --bg-secondary: #282a36;
   --bg-tertiary: #21222c;
@@ -53,6 +60,13 @@
 
 [data-theme="light"],
 .theme-light {
+  --syntax-keyword: #8235a4;
+  --syntax-string: #397628;
+  --syntax-number: #994e16;
+  --syntax-function: #205cac;
+  --syntax-type: #905b0b;
+  --syntax-property: #b32043;
+  --syntax-escape: #007983;
   --bg-primary: #ffffff;
   --bg-secondary: #f8f9fa;
   --bg-tertiary: #f1f3f5;
@@ -89,6 +103,131 @@
   --dur-fast: 140ms;
   --dur-base: 180ms;
   --dur-slow: 220ms;
+}
+
+[data-palette="one-dark"] {
+  --bg-primary: #282c34;
+  --bg-secondary: #21252b;
+  --bg-tertiary: #1e2227;
+  --bg-hover: #2c313a;
+  --bg-active: #3e4451;
+  --accent: #61afef;
+  --accent-hover: #528bff;
+  --accent-light: #293e55;
+  --text-primary: #abb2bf;
+  --text-secondary: #9da5b4;
+  --text-tertiary: #828997;
+  --syntax-keyword: #c678dd;
+  --syntax-string: #98c379;
+  --syntax-number: #d19a66;
+  --syntax-function: #61afef;
+  --syntax-type: #e5c07b;
+  --syntax-property: #e06c75;
+  --syntax-escape: #56b6c2;
+}
+[data-palette="dracula"] {
+  --bg-primary: #282a36;
+  --bg-secondary: #21222c;
+  --bg-tertiary: #191a21;
+  --bg-hover: #343746;
+  --bg-active: #44475a;
+  --accent: #bd93f9;
+  --accent-hover: #a778e7;
+  --accent-light: #443659;
+  --text-primary: #f8f8f2;
+  --text-secondary: #c7c9de;
+  --text-tertiary: #929bc3;
+  --syntax-keyword: #ff79c6;
+  --syntax-string: #f1fa8c;
+  --syntax-number: #bd93f9;
+  --syntax-function: #50fa7b;
+  --syntax-type: #8be9fd;
+  --syntax-property: #ff5555;
+  --syntax-escape: #ff79c6;
+}
+[data-palette="monokai"] {
+  --bg-primary: #272822;
+  --bg-secondary: #20211c;
+  --bg-tertiary: #1b1c18;
+  --bg-hover: #33342c;
+  --bg-active: #49483e;
+  --accent: #a6e22e;
+  --accent-hover: #8abd27;
+  --accent-light: #354125;
+  --text-primary: #f8f8f2;
+  --text-secondary: #cfcfc2;
+  --text-tertiary: #a09d86;
+  --syntax-keyword: #f92672;
+  --syntax-string: #e6db74;
+  --syntax-number: #ae81ff;
+  --syntax-function: #a6e22e;
+  --syntax-type: #66d9ef;
+  --syntax-property: #fd971f;
+  --syntax-escape: #ae81ff;
+}
+[data-palette="nord"] {
+  --bg-primary: #2e3440;
+  --bg-secondary: #272e39;
+  --bg-tertiary: #242933;
+  --bg-hover: #3b4252;
+  --bg-active: #434c5e;
+  --accent: #88c0d0;
+  --accent-hover: #81a1c1;
+  --accent-light: #35485a;
+  --text-primary: #eceff4;
+  --text-secondary: #d8dee9;
+  --text-tertiary: #97a6bc;
+  --syntax-keyword: #81a1c1;
+  --syntax-string: #a3be8c;
+  --syntax-number: #b48ead;
+  --syntax-function: #88c0d0;
+  --syntax-type: #ebcb8b;
+  --syntax-property: #d08770;
+  --syntax-escape: #8fbcbb;
+}
+[data-palette="solarized-light"] {
+  --bg-primary: #fdf6e3;
+  --bg-secondary: #eee8d5;
+  --bg-tertiary: #e7e0cc;
+  --bg-hover: #ece5cf;
+  --bg-active: #e1dbc6;
+  --accent: #206da2;
+  --accent-hover: #195987;
+  --accent-light: #dbe9e6;
+  --text-primary: #40565e;
+  --text-secondary: #586e75;
+  --text-tertiary: #667b80;
+  --syntax-keyword: #995900;
+  --syntax-string: #657600;
+  --syntax-number: #b5471b;
+  --syntax-function: #206da2;
+  --syntax-type: #6c50a0;
+  --syntax-property: #b82a32;
+  --syntax-escape: #16776f;
+}
+[data-palette="github-light"] {
+  --bg-primary: #ffffff;
+  --bg-secondary: #f6f8fa;
+  --bg-tertiary: #eaeef2;
+  --bg-hover: #eaeef2;
+  --bg-active: #d8dee4;
+  --accent: #0969da;
+  --accent-hover: #0550ae;
+  --accent-light: #ddf4ff;
+  --text-primary: #1f2328;
+  --text-secondary: #57606a;
+  --text-tertiary: #636c76;
+  --syntax-keyword: #cf222e;
+  --syntax-string: #0a3069;
+  --syntax-number: #0550ae;
+  --syntax-function: #8250df;
+  --syntax-type: #953800;
+  --syntax-property: #116329;
+  --syntax-escape: #0550ae;
+}
+[data-palette] {
+  --glass-fill: color-mix(in srgb, var(--bg-primary) 90%, transparent);
+  --sidebar-strong: var(--text-primary);
 }
 
 /* ========== 全局动效 ========== */
@@ -305,12 +444,9 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-/* ===== 毛玻璃悬浮工具条（TeX / PDF 各自一条，叠在内容上方） ===== */
+/* ===== 编辑器与 PDF 工具栏 ===== */
 .glass-toolbar {
-  position: absolute;
-  top: 8px;
-  left: 10px;
-  right: 10px;
+  position: relative;
   z-index: 20;
   display: flex;
   flex-wrap: wrap;
@@ -330,15 +466,6 @@ input[type="checkbox"] {
 .glass-toolbar::after {
   display: none;
 }
-/* TeX 编辑器：左端避开行号+折叠栏（36+14+1border ≈ 51px，再留 8px） */
-.editor-toolbar.glass-toolbar {
-  left: calc(36px + 14px + 1px + 8px);
-}
-/* 真悬浮：正文从顶开始，不给工具条预留整块高度；窄时工具条自身换行 */
-.glass-float-body {
-  padding-top: 0;
-}
-
 /* CodeMirror 编辑器适配主题 */
 .cm-editor {
   height: 100%;

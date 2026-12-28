@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { themeIds, themeMode, themeNames } from '../themes'
 import { ref, watch } from 'vue'
 import { useConfigStore } from '../stores/config'
 import { useCompileStore } from '../stores/compile'
@@ -89,6 +90,7 @@ async function save() {
 }
 
 function cancel() {
+  configStore.applyTheme()
   configStore.showSettings = false
 }
 
@@ -227,12 +229,15 @@ function scrollToSection(id: string) {
           <h3>外观</h3>
           <div class="setting-row">
             <label>主题</label>
-            <select v-model="local.theme">
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-              <option value="system">跟随系统</option>
-            </select>
-            <small class="setting-hint">选择「跟随系统」将根据 Windows 深色/浅色模式自动切换</small>
+            <div class="theme-grid" role="group" aria-label="主题">
+              <button v-for="id in themeIds" :key="id" class="theme-card"
+                :data-palette="id" :data-theme="themeMode(id, configStore.systemDark)"
+                :aria-pressed="local.theme === id" @click="local.theme = id; configStore.applyTheme(id)">
+                <span>{{ themeNames[id] }} <b v-if="local.theme === id">✓</b></span>
+                <code aria-hidden="true"><i>\section</i>{<em>TeX</em>}</code>
+              </button>
+            </div>
+            <small class="setting-hint">点击预览，保存设置后生效。取消可恢复原主题。</small>
           </div>
         </section>
 
@@ -427,6 +432,31 @@ function scrollToSection(id: string) {
   padding: 16px 18px;
   min-width: 0;
 }
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+}
+.theme-card {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  padding: 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-strong);
+}
+.theme-card:hover, .theme-card[aria-pressed="true"] {
+  background: var(--bg-primary);
+  outline: 2px solid var(--accent);
+}
+.theme-card b { color: var(--accent); float: right; }
+.theme-card code { font: 11px var(--font-mono); }
+.theme-card i { color: var(--syntax-keyword); font-style: normal; }
+.theme-card em { color: var(--syntax-string); font-style: normal; }
 .settings-section {
   margin-bottom: 24px;
 }

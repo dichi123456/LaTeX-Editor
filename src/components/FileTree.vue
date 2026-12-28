@@ -3,6 +3,8 @@ import { ref, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useDocStore } from '../stores/docs'
 import { useCompileStore } from '../stores/compile'
 import TreeNode from './TreeNode.vue'
+import SidebarDivider from './SidebarDivider.vue'
+import GitPanel from './GitPanel.vue'
 import Outline from './Outline.vue'
 import type { DirEntry } from '../types'
 
@@ -41,6 +43,33 @@ const dropTargetPath = ref<string | null>(null)
 const extraOpen = ref<Set<string>>(new Set())
 /** 大纲默认展开，始终跟随当前打开的 .tex */
 const showOutline = ref(true)
+const gitOpen = ref(false)
+
+// 分别记住各展开组合的高度比例，切换布局和窗口大小时保留相对尺寸。
+type Pane = 'tree' | 'git' | 'outline'
+const defaults = { tree: 48, git: 32, outline: 20 }
+const layoutKey = computed(() => 'moling.sidebar.' +
+  [projectsSectionOpen.value, gitOpen.value, showOutline.value].map(Number).join(''))
+const weights = ref({ ...defaults })
+watch(layoutKey, key => {
+  const values = (localStorage.getItem(key) || '').split(',').map(Number)
+  weights.value = values.length === 3 && values.every(n => n >= 0 && n <= 100) &&
+    Math.abs(values[0] + values[1] + values[2] - 100) < 0.001
+    ? { tree: values[0], git: values[1], outline: values[2] } : { ...defaults }
+}, { immediate: true })
+
+function resizePanes(upper: Pane, lower: Pane, fraction: number) {
+  const w = weights.value
+  const sum = w[upper] + w[lower]
+  w[upper] = sum * Math.min(0.99, Math.max(0.01, fraction))
+  w[lower] = sum - w[upper]
+  localStorage.setItem(layoutKey.value, [w.tree, w.git, w.outline].join(','))
+}
+
+function resetPanes() {
+  weights.value = { ...defaults }
+  localStorage.removeItem(layoutKey.value)
+}
 const treeFocused = ref(false)
 const treeScrollRef = ref<HTMLElement | null>(null)
 
@@ -1251,6 +1280,8 @@ onUnmounted(() => {
       v-show="projectsSectionOpen"
       ref="treeScrollRef"
       class="tree-scroll"
+      :data-pane="projectsSectionOpen ? 'tree' : undefined"
+      :style="{ flexGrow: weights.tree }"
       tabindex="0"
       @contextmenu="onContextMenu"
       @focus="onTreeFocus"
@@ -1535,8 +1566,19 @@ onUnmounted(() => {
       </div>
     </Teleport>
 
+    <SidebarDivider v-if="projectsSectionOpen && gitOpen" label="工作区与 Git"
+      @resize="resizePanes('tree', 'git', $event)" @reset="resetPanes" />
+    <GitPanel v-model:open="gitOpen" :projects="projectList"
+      :data-pane="gitOpen ? 'git' : undefined"
+      :style="gitOpen ? { flexGrow: weights.git } : undefined" />
+
+    <SidebarDivider v-if="showOutline && (projectsSectionOpen || gitOpen)"
+      :label="gitOpen ? 'Git 与大纲' : '工作区与大纲'"
+      @resize="resizePanes(gitOpen ? 'git' : 'tree', 'outline', $event)" @reset="resetPanes" />
+
     <!-- 大纲面板：跟随当前打开的 .tex，切换标签自动同步 -->
-    <div class="outline-section">
+    <div class="outline-section" :data-pane="showOutline ? 'outline' : undefined"
+      :style="showOutline ? { flexGrow: weights.outline } : undefined">
       <button class="outline-toggle" @click="showOutline = !showOutline" title="折叠 / 展开大纲">
         <span class="outline-arrow" :class="{ open: showOutline }" aria-hidden="true">▸</span>
         <span>大纲</span>
@@ -1941,23 +1983,22 @@ onUnmounted(() => {
   font-family: var(--font-mono);
 }
 
-/* 大纲面板：固定占侧栏下方一块，可滚动 */
-.outline-section {
+/* 展开区域的最小高度包含标题及可滚动内容。 */
+.file-tree > [data-pane] {
+  flex-basis: 78px;
   flex-shrink: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.file-tree > .tree-scroll[data-pane] {
+  flex-basis: 52px;
+  overflow: auto;
+}
+.outline-section {
+  flex: none;
   display: flex;
   flex-direction: column;
-  max-height: 42%;
-  min-height: 88px;
-  position: relative;
-}
-.outline-section::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 10px;
-  right: 10px;
-  height: 1px;
-  background: var(--border);
+  height: 26px;
 }
 .outline-toggle {
   display: flex;

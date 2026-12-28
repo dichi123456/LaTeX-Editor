@@ -6,6 +6,19 @@ import type { AppConfig } from './config'
 
 // 自定义 API
 const api = {
+  git: (cwd: string, action: string, value?: string) => ipcRenderer.invoke('workspace-git', cwd, action, value),
+  terminal: {
+    open: (root: string | null, file: string | null, cols: number, rows: number) =>
+      ipcRenderer.invoke('terminal-open', root, file, cols, rows),
+    input: (data: string) => ipcRenderer.send('terminal-input', data),
+    resize: (cols: number, rows: number) => ipcRenderer.send('terminal-resize', cols, rows),
+    close: () => ipcRenderer.send('terminal-close'),
+    listen: (callback: (data: string, exited: boolean) => void) => {
+      const listener = (_: Electron.IpcRendererEvent, data: string, exited: boolean) => callback(data, exited)
+      ipcRenderer.on('terminal-output', listener)
+      return () => { ipcRenderer.removeListener('terminal-output', listener) }
+    }
+  },
   // 文件
   openFile: (): Promise<string | null> => ipcRenderer.invoke('open-file-dialog'),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke('open-folder-dialog'),

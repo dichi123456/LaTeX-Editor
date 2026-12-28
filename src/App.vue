@@ -6,6 +6,7 @@ import { useConfigStore } from './stores/config'
 import Editor from './components/Editor.vue'
 import PdfViewer from './components/PdfViewer.vue'
 import FileTree from './components/FileTree.vue'
+import TerminalPanel from './components/TerminalPanel.vue'
 import LogPanel from './components/LogPanel.vue'
 import StatusBar from './components/StatusBar.vue'
 import Welcome from './components/Welcome.vue'
@@ -39,7 +40,8 @@ function cycleLayout() {
   layoutMode.value = layoutMode.value === 'default' ? 'swap' : 'default'
 }
 const panelOpen = ref(false)
-const panelTab = ref<'problems' | 'output' | 'log'>('log')
+const terminalCreated = ref(false)
+const panelTab = ref<'problems' | 'output' | 'log' | 'terminal'>('log')
 const distractionFree = ref(false)
 const editorWidth = ref(50)
 const panelHeight = ref(200)
@@ -335,7 +337,7 @@ async function handleMenuAction(action: string) {
     case 'open-pdf': openPdfExternal(); break
     case 'toggle-sidebar': toggleSidebar(); break
     case 'toggle-preview': showPreview.value = !showPreview.value; break
-    case 'toggle-log': panelOpen.value = !panelOpen.value; break
+    case 'toggle-log': onTogglePanel('log'); break
     case 'distraction-free': distractionFree.value = !distractionFree.value; break
     case 'settings': configStore.showSettings = true; break
     case 'command-palette': showCommandPalette.value = true; break
@@ -832,7 +834,8 @@ function goWelcome() {
   forceWelcome.value = true
 }
 
-function onTogglePanel(tab: 'problems' | 'log' | 'output') {
+function onTogglePanel(tab: 'problems' | 'log' | 'output' | 'terminal') {
+  if (tab === 'terminal') terminalCreated.value = true
   if (panelOpen.value && panelTab.value === tab) {
     panelOpen.value = false
   } else {
@@ -1071,6 +1074,9 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
           </div>
 
           <button class="menu-btn" title="命令面板 (Ctrl+Shift+P)" @click="showCommandPalette = true">命令</button>
+          <button class="menu-btn" title="显示或隐藏内置终端"
+            :class="{ active: panelOpen && panelTab === 'terminal' }"
+            @click="onTogglePanel('terminal')">终端</button>
           <button class="menu-btn" title="设置 (Ctrl+,)" @click="configStore.showSettings = true">设置</button>
           <button
             class="menu-btn"
@@ -1183,7 +1189,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
           <div class="panel editor-panel" :style="showPreview && !showWelcome ? { flex: editorWidth } : { flex: 1 }">
             <Tabs v-if="!showWelcome" />
             <div class="editor-stage">
-              <!-- 悬浮毛玻璃工具条 -->
+              <!-- 编辑器工具栏 -->
               <div v-if="!showWelcome" class="editor-toolbar glass-toolbar">
                 <div class="et-group">
                   <button class="et-btn" title="撤销 (Ctrl+Z)" @click="editorAction('undo')">
@@ -1239,6 +1245,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
                 </div>
               </div>
 
+              <div class="editor-stage-body">
               <!-- 环境插入下拉：与搜索面板同位（工具栏下方） -->
               <div
                 v-if="showEnvMenu && !showWelcome"
@@ -1265,7 +1272,6 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
                 </div>
               </div>
 
-              <div class="editor-stage-body">
                 <Welcome v-if="showWelcome" @new-file="newFile" @open-file="openFile" @open-folder="openFolder" @open-template-library="() => openTemplateLibrary()" />
                 <Editor v-else :show-search="showSearch" @close-search="showSearch = false" />
               </div>
@@ -1285,11 +1291,17 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
           </Transition>
         </div>
 
-        <!-- 底部日志面板：仅状态栏按钮控制，去掉中间把手 -->
+        <!-- 底部面板隐藏时保留终端会话 -->
         <div class="bottom-panel" :class="{ open: panelOpen }">
           <Transition name="panel-slide">
-            <div v-if="panelOpen" class="panel-body" :style="{ height: panelHeight + 'px' }">
+            <div v-show="panelOpen" class="panel-body" :style="{ height: panelHeight + 'px' }">
               <div class="panel-resize" @mousedown="startPanelResize"></div>
+              <TerminalPanel
+                v-if="terminalCreated"
+                v-show="panelTab === 'terminal'"
+                :visible="panelOpen && panelTab === 'terminal'"
+                @hide="panelOpen = false"
+              />
               <LogPanel
                 v-if="panelTab === 'log' || panelTab === 'problems' || panelTab === 'output'"
                 :mode="panelTab"
@@ -1806,7 +1818,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   min-height: 0;
 }
 
-/* 编辑器舞台：工具条真悬浮叠在代码上（不预留整块高度） */
+/* 编辑器舞台：工具栏按实际高度占位 */
 .editor-stage {
   position: relative;
   flex: 1;
@@ -1819,7 +1831,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* 正文贴顶，毛玻璃条盖在上方；半透明可透出代码 */
+  position: relative;
   padding-top: 0;
 }
 
@@ -1876,9 +1888,9 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   overflow: hidden;
 }
 
-/* 编辑器功能栏：毛玻璃悬浮由全局 .glass-toolbar 负责 */
+/* 工具栏保持在正文上方 */
 .editor-toolbar {
-  /* 定位/背景见 main.css .glass-toolbar */
+  margin: 8px 10px 4px;
 }
 .et-group {
   display: flex;
@@ -1966,10 +1978,10 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   margin: 0 2px;
 }
 
-/* 环境插入下拉：与 Editor .search-panel 同一纵向位置（工具栏 top8 + 高约32 + 间距 → 50px） */
+/* 环境插入下拉：与 Editor .search-panel 同一纵向位置 */
 .env-dropdown {
   position: absolute;
-  top: 50px;
+  top: 4px;
   left: calc(36px + 14px + 1px + 8px);
   right: 10px;
   z-index: 50;
