@@ -1,7 +1,7 @@
 import { spawn, ChildProcess } from 'child_process'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import { basename, dirname, join, extname } from 'path'
-import { getEnginePath, killProcessTree } from './texlive'
+import { pickLatexEngine, getEnginePath, killProcessTree } from './texlive'
 
 export interface CompileOptions {
   filePath: string
@@ -84,12 +84,18 @@ export async function compileDocument(
   // 默认参数
   const args = [
     '-interaction=nonstopmode',
+    '-recorder',
     '-file-line-error',
     '-halt-on-error',
     ...extraArgs
   ]
 
-  if (draft) {
+  if (engine === 'latexmk') {
+    const head = readFileSync(filePath, 'utf8').slice(0, 2500)
+    args.unshift(!/\\(?:usepackage(?:\[[^\]]*\])?\{fontspec\}|setmainfont)/.test(head) &&
+      pickLatexEngine(head) === 'pdflatex' ? '-pdf' : '-xelatex')
+    args.push(basename(filePath))
+  } else if (draft) {
     // 快速编译 draft：graphicx 占位框，不嵌入真实图片；jobname 保证 PDF 路径不变
     args.push(`-jobname=${baseName}`)
     args.push(`\\PassOptionsToPackage{draft}{graphicx}\\input{${baseName}}`)
@@ -355,6 +361,10 @@ export async function runBibtex(
   const base = basename(mainPath, extname(mainPath))
   const auxPath = join(dir, `${base}.aux`)
 
+  const bcf = join(dir, base + '.bcf')
+  const useBiber = existsSync(bcf) && existsSync(auxPath) &&
+    readFileSync(auxPath, 'utf8').includes('\\abx@aux@')
+  const tool = useBiber ? 'biber' : 'bibtex'
   if (!existsSync(auxPath)) {
     return { success: false, log: '[bibtex] .aux 文件不存在，跳过 bibtex' }
   }
@@ -362,15 +372,15 @@ export async function runBibtex(
   // 检查 .aux 中是否有 \bibdata（即文档引用了 .bib）
   try {
     const auxContent = readFileSync(auxPath, 'utf-8')
-    if (!auxContent.includes('\\bibdata')) {
+    if (!useBiber && !auxContent.includes('\\bibdata')) {
       return { success: true, log: '[bibtex] 文档未引用 .bib 文件，跳过 bibtex' }
     }
   } catch {
     return { success: false, log: '[bibtex] 无法读取 .aux 文件' }
   }
 
-  const bibtexPath = getEnginePath(texlivePath, 'bibtex') || 'bibtex'
-  onProgress('正在运行 bibtex…', 'info')
+  const bibtexPath = getEnginePath(texlivePath, tool) || tool
+  onProgress(`正在运行 ${tool}…`, 'info')
 
   return new Promise((resolve) => {
     let log = ''
@@ -399,22 +409,22 @@ export async function runBibtex(
 
       const timer = setTimeout(() => {
         killProcessTree(proc.pid!)
-        resolve({ success: false, log: log + '\n[bibtex] 超时' })
+        resolve({ success: false, log: log + `\n[${tool}] 超时` })
       }, 60000)
 
       proc.on('close', (code) => {
         clearTimeout(timer)
         const success = code === 0
-        onProgress(success ? 'bibtex 完成' : `bibtex 退出码 ${code}`, success ? 'success' : 'error')
+        onProgress(success ? `${tool} 完成` : `${tool} 退出码 ${code}`, success ? 'success' : 'error')
         resolve({ success, log })
       })
 
       proc.on('error', (err) => {
         clearTimeout(timer)
-        resolve({ success: false, log: `[bibtex] 启动失败: ${err.message}` })
+        resolve({ success: false, log: `[${tool}] 启动失败: ${err.message}` })
       })
     } catch (err: any) {
-      resolve({ success: false, log: `[bibtex] 错误: ${err.message}` })
+      resolve({ success: false, log: `[${tool}] 错误: ${err.message}` })
     }
   })
 }

@@ -11,8 +11,19 @@ declare module '*.svg' {
   export default src
 }
 
+interface HistoryItem { id: string; name: string; path: string | null; time: number; length: number }
 interface Window {
   electronAPI: {
+    paperLookup(file: string, root: string | null, key: string, cite: boolean): Promise<{entry?:import('./utils/bibtex').BibEntry; snippet?:string} | undefined>
+    previewImage(source: string, project: string | null, main: string | null, name: string, head: string): Promise<{name: string; bytes: Uint8Array} | null>
+    submission(file: string, root: string | null): Promise<{path:string; files:string[]} | undefined>
+    detachPdf(path: string, page: number): Promise<boolean>
+    pdfRelay(msg: import('./types/preview').PreviewSignal): void
+    onPdfSignal(cb: (msg: import('./types/preview').PreviewSignal) => void): () => void
+    syncDrafts(drafts: {id: string; name: string; path: string | null; content: string}[]): Promise<void>
+    historyList(path?: string): Promise<HistoryItem[]>
+    historyRead(id: string): Promise<{name:string; content:string}>
+    historyDismiss(id: string): Promise<void>
     git: (cwd: string, action: import('./types/git').GitAction, value?: string) => Promise<import('./types/git').GitResult>
     terminal: {
       copy(text: string): void
@@ -26,10 +37,11 @@ interface Window {
     // 文件
     openFile: () => Promise<string | null>
     openFolder: () => Promise<string | null>
+    texRoot: (file: string) => Promise<string>
     readFile: (filePath: string) => Promise<{ content: string; encoding: string }>
     writeFile: (filePath: string, content: string) => Promise<boolean>
     writeBinaryFile: (filePath: string, base64: string) => Promise<boolean>
-    readPdf: (filePath: string) => Promise<string | null>
+    readPdf: (filePath: string) => Promise<Uint8Array | null>
     listDir: (dirPath: string, expanded?: string[]) => Promise<DirEntry[]>
     createFile: (dirPath: string, fileName: string) => Promise<string | null>
     createDir: (dirPath: string, dirName: string) => Promise<string | null>
@@ -91,8 +103,8 @@ interface Window {
     exportPdf: (srcPath: string) => Promise<string | null>
     showNotification: (title: string, body: string) => Promise<void>
     setTitle: (title: string) => Promise<void>
-    checkUpdate: () => Promise<{ success: boolean; current: string; latest?: string; hasUpdate?: boolean; url?: string; downloadUrl?: string | null; error?: string }>
-    downloadUpdate: (url: string) => Promise<{ success: boolean; path?: string; error?: string }>
+    checkUpdate: () => Promise<{ success: boolean; current: string; latest?: string; hasUpdate?: boolean; url?: string; error?: string }>
+    protectKey: (key: string, decrypt: boolean) => Promise<string>
     showAbout: () => Promise<void>
     windowMinimize: () => Promise<void>
     windowMaximize: () => Promise<void>
@@ -173,5 +185,14 @@ interface AppConfig {
   lastOpenFolder: string | null
   lastOpenFile: string | null
   notifications: boolean
+  hideTips: boolean
+  skipUpdatePrompt: boolean
+  skipSavedExitPrompt: boolean
+  skipSaveAsPrompt: boolean
   mainWindow: { width: number; height: number }
+}
+
+declare module '*?inline' {
+  const dataUrl: string
+  export default dataUrl
 }

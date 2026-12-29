@@ -18,14 +18,12 @@ import wileyJournal from '../templates/英文论文/Wiley投稿模板.tex?raw'
 import cumcmMain from '../templates/cumcm/main.tex?raw'
 import cumcmCls from '../templates/cumcm/cumcmthesis.cls?raw'
 import cumcmSty from '../templates/cumcm/cumcm2026.sty?raw'
-import {
-  cat_pdf as cumcmCat,
-  f1_png as cumcmF1,
-  gongzhonghao_jpg as cumcmGzh,
-  gongzhonghao2_png as cumcmGzh2,
-  smokeblk_pdf as cumcmSmoke,
-  upload_png as cumcmUpload
-} from '../templates/cumcm/assets.base64'
+import cumcmCat from '../templates/cumcm/figures/cat.pdf?inline'
+import cumcmF1 from '../templates/cumcm/figures/f1.png?inline'
+import cumcmGzh from '../templates/cumcm/figures/gongzhonghao.jpg?inline'
+import cumcmGzh2 from '../templates/cumcm/figures/gongzhonghao2.png?inline'
+import cumcmSmoke from '../templates/cumcm/figures/smokeblk.pdf?inline'
+import cumcmUpload from '../templates/cumcm/figures/upload.png?inline'
 
 // Elsevier CAS 官方双栏
 import casDcMain from '../templates/英文论文/Elsevier_CAS_双栏/cas-dc-template.tex?raw'

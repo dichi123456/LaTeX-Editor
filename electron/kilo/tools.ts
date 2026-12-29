@@ -3,8 +3,9 @@
 // packages/opencode/src/tool/read.ts + read.txt
 // plus LaTeX compile_document using the app's TeX Live path.
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'fs'
-import { join, basename, dirname, extname, relative, isAbsolute } from 'path'
+import { join, basename, dirname, extname, relative } from 'path'
 import { getEnginePath, pickLatexEngine, killProcessTree } from '../texlive'
+import { workspacePath } from './workspace-path'
 import { parseLog } from '../compiler'
 
 export interface ToolDefinition {
@@ -44,7 +45,7 @@ const TOOL_PERMISSIONS: Record<string, ToolPermission> = {
   list_files: 'read',
   search_project: 'read',
   get_outline: 'read',
-  compile_document: 'read',
+  compile_document: 'write',
   write: 'write',
   write_file: 'write',
   edit: 'write',
@@ -127,7 +128,7 @@ export const TOOLS: ToolDefinition[] = [
     function: {
       name: 'write',
       description:
-        'Write complete file content (overwrites the file, auto-backs up as .bak). ONLY use when rewriting the ENTIRE file. For partial edits, use edit instead.',
+        'Write complete file content (overwrites the file, backup stored outside project). ONLY use when rewriting the ENTIRE file. For partial edits, use edit instead.',
       parameters: {
         type: 'object',
         properties: {
@@ -270,13 +271,15 @@ export function getToolPermission(name: string): ToolPermission {
   return TOOL_PERMISSIONS[name] || 'read'
 }
 
-function resolvePath(p: string | undefined | null): string {
-  if (!p) return ''
-  const s = String(p).trim()
-  if (!s) return ''
-  if (isAbsolute(s) || /^[A-Za-z]:[\\/]/.test(s) || s.startsWith('\\\\')) return s
-  if (workspaceRoot) return join(workspaceRoot, s)
-  return s
+export function resolveToolPath(p: string | undefined | null): string {
+  return workspacePath(workspaceRoot, p?.trim() || '.')
+}
+
+function backup(path: string): void {
+  const dir = join(require('electron').app.getPath('userData'), 'ai-backups')
+  require('fs').mkdirSync(dir, { recursive: true })
+  const key = require('crypto').createHash('sha256').update(path).digest('hex')
+  require('fs').copyFileSync(path, join(dir, key + '-' + basename(path) + '.bak'))
 }
 
 function normalizeNewlines(t: string): string {
@@ -317,11 +320,11 @@ export async function executeTool(call: ToolCall): Promise<ToolResult> {
     switch (call.function.name) {
       case 'read':
       case 'read_file':
-        return execRead(call.id, resolvePath(args.filePath || args.path), args.offset, args.limit)
+        return execRead(call.id, resolveToolPath(args.filePath || args.path), args.offset, args.limit)
       case 'edit':
         return execEdit(
           call.id,
-          resolvePath(args.filePath || args.path),
+          resolveToolPath(args.filePath || args.path),
           args.oldString ?? args.find,
           args.newString ?? args.replace,
           args.replaceAll ?? args.replace_all
@@ -329,22 +332,22 @@ export async function executeTool(call: ToolCall): Promise<ToolResult> {
       case 'replace_text':
         return execEdit(
           call.id,
-          resolvePath(args.filePath || args.path),
+          resolveToolPath(args.filePath || args.path),
           args.oldString ?? args.find,
           args.newString ?? args.replace,
           args.replaceAll ?? args.replace_all
         )
       case 'write':
       case 'write_file':
-        return execWrite(call.id, resolvePath(args.filePath || args.path), args.content)
+        return execWrite(call.id, resolveToolPath(args.filePath || args.path), args.content)
       case 'list_files':
-        return execListFiles(call.id, resolvePath(args.path || args.filePath) || workspaceRoot || '')
+        return execListFiles(call.id, resolveToolPath(args.path || args.filePath) || workspaceRoot || '')
       case 'search_project':
         return execSearch(call.id, args.query, args.file_extension)
       case 'get_outline':
-        return execGetOutline(call.id, resolvePath(args.path || args.filePath))
+        return execGetOutline(call.id, resolveToolPath(args.path || args.filePath))
       case 'compile_document':
-        return await execCompile(call.id, resolvePath(args.path || args.filePath))
+        return await execCompile(call.id, resolveToolPath(args.path || args.filePath))
       default:
         return {
           toolCallId: call.id,
@@ -417,6 +420,7 @@ function execEdit(
   if (!path) {
     return { toolCallId: id, name: 'edit', result: 'Error: filePath is required', success: false }
   }
+  if (!ALLOWED_WRITE.test(path)) throw new Error("不支持编辑该文件类型")
   if (oldString === undefined || newString === undefined) {
     return {
       toolCallId: id,
@@ -534,13 +538,13 @@ function execEdit(
 
     const outBody = eol === '\r\n' ? normalizeNewlines(next).replace(/\n/g, '\r\n') : next
     const out = (hasBom ? '\uFEFF' : '') + outBody
-    writeFileSync(path + '.bak', original, 'utf-8')
+    backup(path)
     writeFileSync(path, out, 'utf-8')
 
     return {
       toolCallId: id,
       name: 'edit',
-      result: `Edit applied ✓\nFile: ${path}\nReplaced ${applied} occurrence(s) near line ${lineBefore}\nBackup: ${basename(path)}.bak`,
+      result: `Edit applied ✓\nFile: ${path}\nReplaced ${applied} occurrence(s) near line ${lineBefore}\nBackup: ai-backups`,
       success: true
     }
   } catch (err: any) {
@@ -572,14 +576,14 @@ function execWrite(id: string, path: string, content: string): ToolResult {
       }
     }
     if (existsSync(path)) {
-      writeFileSync(path + '.bak', readFileSync(path, 'utf-8'), 'utf-8')
+      backup(path)
     }
     writeFileSync(path, content, 'utf-8')
     const lines = content.split('\n').length
     return {
       toolCallId: id,
       name: 'write',
-      result: `Wrote ${path}\n${lines} lines, ${content.length} chars${existsSync(path + '.bak') ? '\nBackup: .bak' : ''}`,
+      result: `Wrote ${path}\n${lines} lines, ${content.length} chars`,
       success: true
     }
   } catch (err: any) {
@@ -631,7 +635,7 @@ function execSearch(id: string, query: string, fileExt?: string): ToolResult {
   if (!query) {
     return { toolCallId: id, name: 'search_project', result: 'Error: query is required', success: false }
   }
-  const rootPath: string = ws
+  const rootPath = resolveToolPath(ws)
   const results: string[] = []
   const ext = fileExt?.startsWith('.') ? fileExt : fileExt ? `.${fileExt}` : null
 
@@ -641,7 +645,8 @@ function execSearch(id: string, query: string, fileExt?: string): ToolResult {
       const entries = readdirSync(dir, { withFileTypes: true })
       for (const entry of entries) {
         if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
-        const full = join(dir, entry.name)
+        if (entry.isSymbolicLink()) continue
+        const full = resolveToolPath(join(dir, entry.name))
         if (entry.isDirectory()) {
           walk(full, depth + 1)
         } else if (!ext || entry.name.toLowerCase().endsWith(ext.toLowerCase())) {
@@ -716,6 +721,7 @@ async function execCompile(id: string, path: string): Promise<ToolResult> {
     }
   }
 
+  if (!/\.tex$/i.test(path) || basename(path).startsWith('-')) throw new Error('仅支持编译 TeX 文档')
   const { spawn } = require('child_process')
   const dir = dirname(path)
   const base = basename(path, extname(path))
@@ -731,8 +737,8 @@ async function execCompile(id: string, path: string): Promise<ToolResult> {
   }
 
   const enginePath = getEnginePath(texlivePath, engine) || engine
-  const args = ['-interaction=nonstopmode', '-file-line-error', '-halt-on-error', '-synctex=1', basename(path)]
-  const env = { ...process.env }
+  const args = ['-no-shell-escape', '-interaction=nonstopmode', '-file-line-error', '-halt-on-error', '-synctex=1', basename(path)]
+  const env = { ...process.env, openin_any: 'p', openout_any: 'p', PATH: process.env.PATH || '' }
   if (texlivePath) {
     env.PATH = `${texlivePath};${join(texlivePath, 'bin', 'windows')};${env.PATH || ''}`
   }
@@ -782,7 +788,7 @@ async function execCompile(id: string, path: string): Promise<ToolResult> {
       let fullLog = log
       if (existsSync(logPath)) {
         try {
-          fullLog = readFileSync(logPath, 'utf-8')
+          fullLog = readFileSync(resolveToolPath(logPath), 'utf-8')
         } catch {
           /* keep stream log */
         }

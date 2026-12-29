@@ -110,10 +110,11 @@ export const useDocStore = defineStore('doc', () => {
       return false
     }
 
-    const ok = await window.electronAPI.writeFile(tab.path, tab.content)
+    const saved = tab.content
+    const ok = await window.electronAPI.writeFile(tab.path, saved)
     if (ok) {
-      tab.originalContent = tab.content
-      tab.isDirty = false
+      tab.originalContent = saved
+      tab.isDirty = tab.content !== saved
       await window.electronAPI.addRecentFile(tab.path)
     }
     return ok
@@ -123,12 +124,13 @@ export const useDocStore = defineStore('doc', () => {
     const tab = tabs.value.find((t) => t.id === (id || activeTabId.value))
     if (!tab) return false
 
-    const ok = await window.electronAPI.writeFile(newPath, tab.content)
+    const saved = tab.content
+    const ok = await window.electronAPI.writeFile(newPath, saved)
     if (ok) {
       tab.path = newPath
       tab.name = newPath.split(/[\\/]/).pop() || newPath
-      tab.originalContent = tab.content
-      tab.isDirty = false
+      tab.originalContent = saved
+      tab.isDirty = tab.content !== saved
       await window.electronAPI.addRecentFile(newPath)
       if (/\.tex$/i.test(newPath) && !mainTexPath.value) {
         mainTexPath.value = newPath
@@ -271,7 +273,7 @@ export const useDocStore = defineStore('doc', () => {
       const file = normalize(activeTab.value?.path || '')
       return [projectRoot.value, ...extraFolders.value]
         .filter((p): p is string => !!p && file.startsWith(normalize(p) + '/'))
-        .sort((a, b) => b.length - a.length)[0] || projectRoot.value
+        .sort((a, b) => b.length - a.length)[0] || (file ? null : projectRoot.value)
     }),
     projectRoot,
     extraFolders,

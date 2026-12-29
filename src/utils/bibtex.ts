@@ -1,64 +1,5 @@
-// BibTeX 深度集成 — 扫描项目中所有 .bib 文件，提取引用键与元数据
-
-export interface BibEntry {
-  key: string
-  type: string // article, book, inproceedings, etc.
-  title?: string
-  author?: string
-  year?: string
-  journal?: string
-}
-
-export interface BibDatabase {
-  entries: Map<string, BibEntry>
-  // 按来源文件分组
-  byFile: Map<string, BibEntry[]>
-}
-
-/**
- * 解析单个 .bib 文件内容
- */
-export function parseBibContent(content: string): BibEntry[] {
-  const entries: BibEntry[] = []
-  // 匹配 @type{key, ... }
-  const entryRe = /@(\w+)\s*\{\s*([^,\s]+)\s*,/g
-  let match: RegExpExecArray | null
-
-  while ((match = entryRe.exec(content)) !== null) {
-    const type = match[1].toLowerCase()
-    const key = match[2]
-
-    // 找到这个条目的结束（匹配花括号）
-    let depth = 1
-    let start = match.index + match[0].length
-    let i = start
-    while (i < content.length && depth > 0) {
-      if (content[i] === '{') depth++
-      else if (content[i] === '}') depth--
-      i++
-    }
-    const body = content.slice(start, i - 1)
-
-    const entry: BibEntry = { key, type }
-
-    // 提取常见字段
-    const titleMatch = body.match(/title\s*=\s*[{"]([^}"]+)[}"]/i)
-    if (titleMatch) entry.title = titleMatch[1].trim()
-
-    const authorMatch = body.match(/author\s*=\s*[{"]([^}"]+)[}"]/i)
-    if (authorMatch) entry.author = authorMatch[1].trim()
-
-    const yearMatch = body.match(/year\s*=\s*[{"]?(\d{4})[}"]?/i)
-    if (yearMatch) entry.year = yearMatch[1]
-
-    const journalMatch = body.match(/journal\s*=\s*[{"]([^}"]+)[}"]/i)
-    if (journalMatch) entry.journal = journalMatch[1].trim()
-
-    entries.push(entry)
-  }
-
-  return entries
-}
+import { parseBibContent, type BibEntry, type BibDatabase } from './bibParser'
+export * from './bibParser'
 
 /**
  * 从项目目录扫描所有 .bib 文件并合并
@@ -138,20 +79,23 @@ export const bibScanner = new BibScanner()
  * 从项目目录异步扫描 .bib 文件
  * 需要 projectRoot 和 listDir/readFile API
  */
-export async function scanProjectBibs(projectRoot: string): Promise<number> {
+let generation = 0
+export async function scanProjectBibs(projectRoot: string | null): Promise<number> {
   if (!window.electronAPI) return 0
 
+  const request = ++generation
   bibScanner.clear()
+  if (!projectRoot) return 0
 
-  async function walk(dir: string, depth = 0): Promise<void> {
-    if (depth > 4) return
-    const entries = await window.electronAPI.listDir(dir)
+  async function walk(entries: Awaited<ReturnType<typeof window.electronAPI.listDir>>): Promise<void> {
     for (const entry of entries) {
+      if (request !== generation) return
       if (entry.isDirectory) {
-        await walk(entry.path, depth + 1)
+        await walk(entry.children || [])
       } else if (/\.bib$/i.test(entry.name)) {
         try {
           const { content } = await window.electronAPI.readFile(entry.path)
+          if (request !== generation) return
           bibScanner.addFile(entry.path, content)
         } catch {
           // skip unreadable
@@ -160,7 +104,7 @@ export async function scanProjectBibs(projectRoot: string): Promise<number> {
     }
   }
 
-  await walk(projectRoot)
+  await walk(await window.electronAPI.listDir(projectRoot))
   return bibScanner.getKeys().length
 }
 

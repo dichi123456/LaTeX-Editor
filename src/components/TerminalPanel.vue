@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../utils/dialog'
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -14,7 +15,7 @@ const api = window.electronAPI.terminal
 const term = new Terminal({
   cursorBlink: true, fontSize: 14, fontFamily: 'Consolas, "Microsoft YaHei", monospace',
 
-  scrollback: 5000, windowsPty: { backend: 'conpty' }
+  scrollback: 2000, windowsPty: { backend: 'conpty' }
 })
 const config = useConfigStore()
 watch(() => config.themeVersion, () => {
@@ -41,12 +42,12 @@ function copySelection() {
   term.focus()
 }
 
-function pasteText(text: string) {
+async function pasteText(text: string) {
   if (!running.value || !text) return
   term.focus()
   // 避免复制命令时带入行尾换行，导致用户还未确认就执行。
   const input = text.replace(/[\r\n]+$/, '')
-  if (/[\r\n]/.test(input) && !confirm('粘贴多行内容可能会立即执行命令。继续粘贴？\n\n' + input.slice(0, 300))) return
+  if (/[\r\n]/.test(input) && !await ask('粘贴多行内容可能会立即执行命令。继续粘贴？\n\n' + input.slice(0, 300))) return
   if (input) term.paste(input)
 }
 
@@ -73,7 +74,7 @@ function resize() {
 }
 const observer = new ResizeObserver(resize)
 async function start() {
-  if (starting.value || (running.value && !confirm('重启终端会结束当前命令，确定继续？'))) return
+  if (starting.value || (running.value && !await ask('重启终端会结束当前命令，确定继续？'))) return
   starting.value = true
   term.reset()
   resize()

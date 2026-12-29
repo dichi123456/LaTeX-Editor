@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, computed, watch, nextTick, provide } from 'vue'
+import { useSyncTexStore } from './stores/synctex'
+import { ask, inform, tip } from './utils/dialog'
+import { prefKey, rememberLayout } from './utils/workspacePrefs'
+import { defineAsyncComponent, onMounted, onUnmounted, ref, computed, watch, nextTick, provide } from 'vue'
 import { useDocStore } from './stores/docs'
 import { DEFAULT_COMPILE_MODE, useCompileStore } from './stores/compile'
 import { useConfigStore } from './stores/config'
+import HistoryDialog from './components/HistoryDialog.vue'
 import Editor from './components/Editor.vue'
 import PdfViewer from './components/PdfViewer.vue'
 import FileTree from './components/FileTree.vue'
-import GitPanel from './components/GitPanel.vue'
-import TerminalPanel from './components/TerminalPanel.vue'
+const GitPanel = defineAsyncComponent(() => import('./components/GitPanel.vue'))
+const TerminalPanel = defineAsyncComponent(() => import('./components/TerminalPanel.vue'))
 import LogPanel from './components/LogPanel.vue'
 import StatusBar from './components/StatusBar.vue'
 import Welcome from './components/Welcome.vue'
-import Settings from './components/Settings.vue'
+const Settings = defineAsyncComponent(() => import('./components/Settings.vue'))
 import Tabs from './components/Tabs.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import AiPanel from './components/AiPanel.vue'
-import TemplateLibrary from './components/TemplateLibrary.vue'
-import ZoteroPanel from './components/ZoteroPanel.vue'
+const TemplateLibrary = defineAsyncComponent(() => import('./components/TemplateLibrary.vue'))
+const ZoteroPanel = defineAsyncComponent(() => import('./components/ZoteroPanel.vue'))
 import { useAiStore } from './stores/ai'
 import { scanProjectBibs, bibScanner } from './utils/bibtex'
 import { scanProjectImages } from './utils/images'
@@ -24,11 +28,13 @@ import type { CompileMode } from './stores/compile'
 import type { TemplateMeta } from './utils/templates'
 import logoUrl from './assets/logo.svg'
 
+const syncTex = useSyncTexStore()
 const docStore = useDocStore()
 const compileStore = useCompileStore()
 const configStore = useConfigStore()
 const aiStore = useAiStore()
 
+const historyDialog = ref<InstanceType<typeof HistoryDialog>>()
 const showSidebar = ref(true)
 const showPreview = ref(true)
 const showAi = ref(false)
@@ -47,6 +53,16 @@ const panelTab = ref<'problems' | 'output' | 'log' | 'terminal' | 'git'>('log')
 const distractionFree = ref(false)
 const editorWidth = ref(50)
 const panelHeight = ref(200)
+const saveLayout = rememberLayout('layout', () => docStore.activeProject, {
+  showSidebar, showPreview, showAi, aiWidth, sidebarWidth, layoutMode, editorWidth, panelHeight, panelOpen, panelTab
+})
+watch(() => docStore.activeProject, root => configStore.selectWorkspace(root), { immediate: true, flush: 'sync' })
+watch([panelOpen, panelTab], ([open, tab]) => {
+  if (open && tab === 'git') gitCreated.value = true
+  if (open && tab === 'terminal') terminalCreated.value = true
+}, { immediate: true })
+window.addEventListener('pagehide', saveLayout)
+watch(() => docStore.activeProject, root => { void scanProjectBibs(root) })
 const showCommandPalette = ref(false)
 const showSearch = ref(false)
 /** 环境插入下拉（与搜索面板同位，贴工具栏下方） */
@@ -73,6 +89,20 @@ onMounted(async () => {
   await compileStore.detectTexLive()
   await docStore.loadRecent()
 
+  const offOpen = window.electronAPI.onFileOpened(async file => {
+    try { await openRecentFile(file) }
+    catch (err) { inform('打开文件失败，' + String(err)) }
+  })
+  const offPreview = window.electronAPI.onPdfSignal(msg => {
+    if (msg.kind === 'closed') {
+      syncTex.initialPage = msg.path === compileStore.activePdfTab?.path ? msg.page || 0 : 0
+      syncTex.detached = false
+    }
+    if (msg.kind === 'inverse' && msg.path === compileStore.activePdfTab?.path) {
+      forceWelcome.value = false
+      void syncTex.backward(msg.page, msg.x, msg.y)
+    }
+  })
   const offMenu = window.electronAPI.onMenuAction(handleMenuAction)
   const offProgress = window.electronAPI.onCompileProgress((data) => {
     if (data.type !== 'debug') {
@@ -83,6 +113,10 @@ onMounted(async () => {
     // AI 修改文件后，刷新编辑器中对应的标签页
     const tab = docStore.tabs.find((t) => t.path === data.path)
     if (tab) {
+      if (tab.isDirty) {
+        inform('AI 已更新磁盘文件。编辑器保留了未保存的修改，请核对后再保存。')
+        return
+      }
       try {
         const { content } = await window.electronAPI.readFile(data.path)
         // 更新标签内容但不标记为未保存
@@ -103,6 +137,8 @@ onMounted(async () => {
   offRequestCompile()
 
   resizeCleanup = () => {
+    offPreview()
+    offOpen()
     offMenu()
     offProgress()
     offFileChanged()
@@ -125,10 +161,6 @@ onMounted(async () => {
   document.addEventListener('click', onOutsideMenuClick)
   window.addEventListener('close-all-menus', onCloseAllMenusApp)
 
-  // SyncTeX 正向/反向同步事件
-  window.addEventListener('synctex-forward', onSyncTexForward as unknown as EventListener)
-  window.addEventListener('synctex-backward', onSyncTexBackward as unknown as EventListener)
-
   // 发送到墨灵
   window.addEventListener('send-to-moling', onSendToMoling as unknown as EventListener)
   // 起始页打开工作区
@@ -140,14 +172,14 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  saveLayout()
+  window.removeEventListener('pagehide', saveLayout)
   resizeCleanup?.()
   document.removeEventListener('dragover', onDragOver)
   document.removeEventListener('drop', onDrop)
   window.removeEventListener('keydown', onGlobalKeydown)
   document.removeEventListener('click', onOutsideMenuClick)
   window.removeEventListener('close-all-menus', onCloseAllMenusApp)
-  window.removeEventListener('synctex-forward', onSyncTexForward as unknown as EventListener)
-  window.removeEventListener('synctex-backward', onSyncTexBackward as unknown as EventListener)
   window.removeEventListener('send-to-moling', onSendToMoling as unknown as EventListener)
   window.removeEventListener('workspace-opened', onWorkspaceOpened as unknown as EventListener)
   document.removeEventListener('click', onToolbarGlobalClick, true)
@@ -195,33 +227,22 @@ async function onCheckUpdate() {
 // silent=true：仅在发现新版本时提示；silent=false：手动检查（含已是最新提示）
 async function checkForUpdates(interactive: boolean): Promise<void> {
   try {
+    if (!interactive && configStore.config?.skipUpdatePrompt) return
     const result = await window.electronAPI.checkUpdate()
     if (result.success && result.hasUpdate) {
-      const choice = confirm(
-        `发现新版本 v${result.latest}（当前 v${result.current}）\n\n点击「确定」在应用内下载并安装，点击「取消」前往 GitHub 页面。`
-      )
-      if (choice && result.downloadUrl) {
-        const ok = confirm(`将下载安装包并自动启动安装程序，安装完成后当前应用会退出。\n\n确认下载？`)
-        if (ok) {
-          alert('正在下载更新包，请稍候…')
-          const dl = await window.electronAPI.downloadUpdate(result.downloadUrl)
-          if (!dl.success) {
-            alert(`下载失败：${dl.error}`)
-          }
-        }
-      } else if (result.url) {
-        window.electronAPI.openExternal(result.url)
+      if (result.url && await ask(`发现新版本 v${result.latest}（当前 v${result.current}），前往 GitHub 查看并下载？`, interactive ? undefined : 'skipUpdatePrompt')) {
+        await window.electronAPI.openExternal(result.url)
       }
     } else if (interactive) {
       if (result.success) {
-        alert(`已是最新版本（v${result.current}）`)
+        inform(`已是最新版本（v${result.current}）`)
       } else {
-        alert(`检查更新失败：${result.error || '未知错误'}`)
+        inform(`检查更新失败：${result.error || '未知错误'}`)
       }
     }
   } catch (err: any) {
     if (interactive) {
-      alert(`检查更新异常：${err.message}`)
+      inform(`检查更新异常：${err.message}`)
     } else {
       console.warn('[update] auto check failed:', err)
     }
@@ -262,6 +283,7 @@ function runFileAction(action: string) {
 }
 
 async function openRecentFile(path: string) {
+  forceWelcome.value = false
   closeFileMenu()
   await docStore.openFile(path)
 }
@@ -278,7 +300,7 @@ function setupAutoSave() {
   autoSaveTimer = setInterval(async () => {
     if (!docStore.hasDirty) return
     const tab = docStore.activeTab
-    if (!tab?.path) return // 未保存过路径的跳过，避免弹另存为
+    if (!tab?.path || !tab.isDirty) return // 只自动保存当前已修改文件
     await docStore.saveTab(tab.id)
   }, Math.max(5, intervalSec) * 1000)
 }
@@ -328,6 +350,7 @@ async function onDrop(e: DragEvent) {
 
 async function handleMenuAction(action: string) {
   switch (action) {
+    case 'request-close': await windowClose(); break
     case 'new-file': newFile(); break
     case 'new-template': openTemplateLibrary(); break
     case 'open-file': openFile(); break
@@ -338,7 +361,7 @@ async function handleMenuAction(action: string) {
     case 'clean': await cleanAux(); break
     case 'open-pdf': openPdfExternal(); break
     case 'toggle-sidebar': toggleSidebar(); break
-    case 'toggle-preview': showPreview.value = !showPreview.value; break
+    case 'toggle-preview': if (syncTex.detached) dockPreview(); else showPreview.value = !showPreview.value; break
     case 'toggle-log': onTogglePanel('log'); break
     case 'distraction-free': distractionFree.value = !distractionFree.value; break
     case 'settings': configStore.showSettings = true; break
@@ -419,7 +442,7 @@ async function useTemplate(payload: { template: TemplateMeta }) {
       `[模板] 已导入「${template.name}」→ ${projectDir}，主文档 ${mainPath}，引擎 ${template.engine}\n`
     )
   } catch (err: any) {
-    alert(`创建项目失败：${err.message}`)
+    inform(`创建项目失败：${err.message}`)
   }
 }
 
@@ -471,11 +494,6 @@ async function openFolder() {
   }
 
   if (result === 'opened') {
-    scanProjectBibs(path).then((count) => {
-      if (count > 0) {
-        compileStore.appendLiveLog(`[BibTeX] 已扫描到 ${count} 个引用键\n`)
-      }
-    })
     scanProjectImages(path).then((imgs) => {
       if (imgs.length > 0) {
         compileStore.appendLiveLog(`[图片] 已扫描到 ${imgs.length} 个图片文件\n`)
@@ -501,8 +519,9 @@ async function save(): Promise<boolean> {
 
 function scheduleAutoCompile() {
   if (autoCompileTimer) clearTimeout(autoCompileTimer)
+  const savedId = docStore.activeTabId
   autoCompileTimer = setTimeout(() => {
-    compileDoc()
+    if (savedId === docStore.activeTabId && !docStore.activeTab?.isDirty) void compileDoc('auto')
   }, 800)
 }
 
@@ -516,15 +535,16 @@ async function saveAs(): Promise<boolean> {
 }
 
 async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
+  if (autoCompileTimer) clearTimeout(autoCompileTimer)
   // 未保存的新文件：先引导另存为，再编译
   const activeTab0 = docStore.activeTab
   if (activeTab0 && !activeTab0.path && /\.tex$/i.test(activeTab0.name)) {
-    const goSave = confirm('当前文件尚未保存到磁盘。\n\n点击「确定」先另存为，再继续编译。')
+    const goSave = await ask('当前文件尚未保存到磁盘。\n\n点击「确定」先另存为，再继续编译。', 'skipSaveAsPrompt')
     if (!goSave) return
     const ok = await saveAs()
     if (!ok) return
   } else if (docStore.activeTab?.isDirty) {
-    const ok = await save()
+    const ok = await docStore.saveTab()
     if (!ok) return
   }
   // 优先编译当前激活的 .tex 文件
@@ -532,16 +552,23 @@ async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
   let mainPath: string | null = null
   if (activeTab?.path && /\.tex$/i.test(activeTab.path)) {
     mainPath = activeTab.path
-    docStore.setMainTex(activeTab.path)
   } else {
     mainPath = docStore.mainTexPath
   }
+  mainPath = configStore.mainFile || mainPath
   if (!mainPath) {
-    alert('请先打开并保存一个 .tex 文件后再编译')
+    tip('请先打开并保存一个 .tex 文件后再编译')
+    return
+  }
+  try {
+    mainPath = await window.electronAPI.texRoot(mainPath)
+    docStore.setMainTex(mainPath)
+  } catch (err) {
+    inform('无法定位主文档，' + String(err))
     return
   }
   if (!compileStore.texLiveFound) {
-    const setup = confirm(
+    const setup = await ask(
       '未检测到 TeX Live。\n\n是否打开设置手动指定 TeX Live 安装路径？\n（例如 C:\\texlive\\2024\\bin\\windows）'
     )
     if (setup) configStore.showSettings = true
@@ -550,7 +577,7 @@ async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
   const cfg = configStore.config
   // 按文档类自动纠正引擎，避免模板/期刊类用错 pdflatex/xelatex
   let engine = cfg?.engine || 'xelatex'
-  try {
+  if (engine !== 'latexmk' && engine !== 'lualatex' && !configStore.explicitEngine) try {
     const { content } = await window.electronAPI.readFile(mainPath)
     const head = content.slice(0, 1200)
     if (/\\documentclass[^%]*\{[^}]*IEEEtran\}/i.test(head) || /\\documentclass[^%]*\{[^}]*elsarticle\}/i.test(head) || /\belsarticle\b/.test(head)) {
@@ -565,10 +592,6 @@ async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
     } else if (/\\documentclass[^%]*\{article\}/.test(head) || /Wiley/i.test(head)) {
       engine = 'pdflatex'
     }
-    // 持久化纠正后的引擎，避免下次仍用错
-    if (cfg && engine !== cfg.engine) {
-      await configStore.save({ engine })
-    }
   } catch { /* ignore read fail */ }
 
   const extraArgs = (cfg?.extraArgs || '').split(/\s+/).filter(Boolean)
@@ -581,75 +604,8 @@ async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
   if (compileStore.lastResult?.success && mainPath) {
     lastPdfPath = compileStore.lastResult.pdfPath
     if (lastPdfPath) {
-      compileStore.appendLiveLog('[SyncTeX] 已就绪（双击编辑器/PDF 可双向跳转）\n')
-      // 首次编译生成 PDF：确保预览面板可见，便于自动打开
-      if (!showPreview.value && !distractionFree.value) {
-        showPreview.value = true
-      }
+      compileStore.appendLiveLog('[SyncTeX] 双击编辑器跳转至 PDF，单击 PDF 正文跳转至源码\n')
     }
-  }
-}
-
-// 正向同步：编辑器 双击/Ctrl+Click/右键 → 跳转 PDF（走官方 synctex CLI）
-async function onSyncTexForward(e: CustomEvent) {
-  const { line } = e.detail
-  if (!line) return
-
-  const texPath = docStore.activeTab?.path || docStore.mainTexPath
-  const pdfPath = lastPdfPath || compileStore.lastResult?.pdfPath
-  if (!texPath || !/\.tex$/i.test(texPath)) {
-    compileStore.appendLiveLog('[SyncTeX] 请先打开一个 .tex 文件\n')
-    return
-  }
-  if (!pdfPath) {
-    compileStore.appendLiveLog('[SyncTeX] 请先编译生成 PDF\n')
-    return
-  }
-
-  const tl = compileStore.texLivePath
-  const result = await window.electronAPI.synctexForward(texPath, line, pdfPath, tl)
-  if (result.success && result.page) {
-    window.dispatchEvent(
-      new CustomEvent('synctex-goto-pdf', {
-        detail: { page: result.page, x: result.x, y: result.y }
-      })
-    )
-  } else {
-    compileStore.appendLiveLog(`[SyncTeX] 正向同步失败：${result.error || '未找到对应位置'}（第 ${line} 行）\n`)
-  }
-}
-
-// 反向同步：PDF 双击/Ctrl+Click → 跳转编辑器（走官方 synctex CLI）
-async function onSyncTexBackward(e: CustomEvent) {
-  const { page, x, y } = e.detail
-  if (!page) return
-
-  const pdfPath = lastPdfPath || compileStore.lastResult?.pdfPath || compileStore.activePdfTab?.path
-  if (!pdfPath) {
-    compileStore.appendLiveLog('[SyncTeX] 未找到 PDF 路径\n')
-    return
-  }
-
-  const tl = compileStore.texLivePath
-  const result = await window.electronAPI.synctexBackward(page, x, y, pdfPath, tl)
-  if (result.success && result.line != null) {
-    // 如果目标文件不同，先打开
-    if (result.file && docStore.activeTab?.path) {
-      const activeName = docStore.activeTab.name
-      const targetName = result.file.split(/[\\/]/).pop() || ''
-      if (targetName && targetName !== activeName) {
-        try {
-          await docStore.openFile(result.file)
-        } catch { /* ignore */ }
-      }
-    }
-    window.dispatchEvent(
-      new CustomEvent('jump-to-line', {
-        detail: { line: result.line, file: result.file }
-      })
-    )
-  } else {
-    compileStore.appendLiveLog(`[SyncTeX] 反向同步失败：${result.error || '未匹配到源码行'}（第 ${page} 页）\n`)
   }
 }
 
@@ -671,16 +627,35 @@ function onSendToMoling(e: CustomEvent) {
   }))
 }
 
+const packaging = ref(false)
+async function exportSubmission() {
+  closeFileMenu()
+  if (packaging.value || compileStore.isCompiling) return
+  const tab = docStore.activeTab
+  const file = configStore.mainFile || (tab && /\.tex$/i.test(tab.name) ? tab.path : docStore.mainTexPath)
+  if (!file) return inform('请先保存并打开论文的 TeX 主文件。')
+  const root = docStore.activeProject
+  const dirty = docStore.tabs.filter(t => t.isDirty && t.path && (!root || t.path.toLowerCase().replace(/\\/g, '/').startsWith(root.toLowerCase().replace(/\\/g, '/') + '/')))
+  packaging.value = true
+  try {
+    if (dirty.length && !await ask('打包前保存以下文件？\n' + dirty.map(t => t.name).join('\n'))) return
+    for (const t of dirty) if (!await docStore.saveTab(t.id) || t.isDirty) throw new Error('文件尚未保存：' + t.name)
+    const result = await window.electronAPI.submission(file, root)
+    if (result) compileStore.appendLiveLog(`[投稿] ${result.path} · ${result.files.length} 个文件\n${result.files.join('\n')}\n`)
+  } catch (e) { inform('投稿包导出失败。' + String(e)) }
+  finally { packaging.value = false }
+}
+
 async function cleanAux() {
-  const mainPath = docStore.mainTexPath || docStore.activeTab?.path
+  const mainPath = configStore.mainFile || docStore.mainTexPath || docStore.activeTab?.path
   if (!mainPath) return
   const deleted = await compileStore.cleanAux(mainPath)
   // 刷新文件树
   window.dispatchEvent(new CustomEvent('refresh-file-tree'))
   if (deleted.length > 0) {
-    alert(`已清理 ${deleted.length} 个辅助文件：\n${deleted.join('\n')}`)
+    tip(`已清理 ${deleted.length} 个辅助文件：\n${deleted.join('\n')}`)
   } else {
-    alert('没有找到需要清理的辅助文件')
+    tip('没有找到需要清理的辅助文件')
   }
 }
 
@@ -689,7 +664,7 @@ function openPdfExternal() {
   if (pdf) {
     window.electronAPI.openPdfExternal(pdf)
   } else {
-    alert('请先编译生成 PDF')
+    tip('请先编译生成 PDF')
   }
 }
 
@@ -773,14 +748,39 @@ function startAiResize(e: MouseEvent) {
 provide('compileDoc', compileDoc)
 provide('saveActiveTab', save)
 
+function dockPreview() {
+  showPreview.value = true
+  window.electronAPI.pdfRelay({ kind: 'close' })
+}
+
 function toggleSidebar() {
   showSidebar.value = !showSidebar.value
 }
 
 const hasProject = computed(() => !!docStore.projectRoot)
-const showWelcome = computed(
-  () => forceWelcome.value || (docStore.tabs.length === 0 && !docStore.projectRoot)
-)
+watch([() => compileStore.activePdfTabId, () => compileStore.pdfReloadToken], () => {
+  if (!syncTex.detached) return
+  const path = compileStore.activePdfTab?.path
+  window.electronAPI.pdfRelay(path ? { kind: 'document', path } : { kind: 'close' })
+})
+const docked = computed(() => showPreview.value && !syncTex.detached)
+const showWelcome = computed(() => forceWelcome.value || !docStore.activeTab)
+// 从空工作区直接打开 PDF 时允许单独预览，关闭后回到起始页。
+const standalonePdf = ref(false)
+function openWorkspacePdf(path: string) {
+  forceWelcome.value = false
+  showPreview.value = true
+  standalonePdf.value = !docStore.activeTab
+  compileStore.openPdfTab(path)
+}
+const pdfOnly = computed(() => standalonePdf.value && docked.value && !!compileStore.activePdfTab && !docStore.activeTab)
+watch(() => docStore.activeTabId, () => {
+  standalonePdf.value = false
+  if (!docStore.activeTabId) {
+    showSearch.value = false
+    closeEnvMenu()
+  }
+})
 const errorCount = computed(() => compileStore.lastResult?.errors.length || 0)
 const warningCount = computed(() => compileStore.lastResult?.warnings.length || 0)
 
@@ -812,9 +812,9 @@ async function findMainTexInDir(dir: string): Promise<string | null> {
 
 /** 进入项目后自动在 TeX 区打开主文档 */
 async function openMainTexForProject(dir: string): Promise<void> {
-  const mainTex = await findMainTexInDir(dir)
+  const saved = localStorage.getItem(prefKey('mainFile', dir))
+  const mainTex = saved && await window.electronAPI.getFileStats(saved) ? saved : await findMainTexInDir(dir)
   if (!mainTex) return
-  showSidebar.value = true
   forceWelcome.value = false
   await docStore.openFile(mainTex)
   docStore.setMainTex(mainTex)
@@ -824,13 +824,13 @@ async function openMainTexForProject(dir: string): Promise<void> {
 // 起始页里打开最近工作区等事件
 async function onWorkspaceOpened(e: CustomEvent) {
   forceWelcome.value = false
-  showSidebar.value = true
   const path = (e as any)?.detail?.path as string | undefined
   const root = path || docStore.projectRoot
   if (root) await openMainTexForProject(root)
 }
 
 function goWelcome() {
+  standalonePdf.value = false
   closeFileMenu()
   closeHelpMenu()
   forceWelcome.value = true
@@ -858,12 +858,15 @@ function windowMinimize() { window.electronAPI.windowMinimize() }
 async function windowToggleMaximize() {
   isMaximized.value = await window.electronAPI.windowToggleMaximize()
 }
-function windowClose() {
+async function windowClose() {
+  if (document.querySelector('dialog[open]')) return
   if (docStore.hasDirty) {
     const names = docStore.tabs.filter((t) => t.isDirty).map((t) => t.name).join('、')
-    const ok = confirm(`以下文件有未保存的更改：\n${names}\n\n确定退出？未保存内容将丢失。`)
+    const ok = await ask(`以下文件有未保存的更改：\n${names}\n\n确定退出？未保存内容将丢失。`)
     if (!ok) return
   }
+  saveLayout()
+  await window.electronAPI.syncDrafts([]).catch(() => {})
   window.electronAPI.windowClose()
 }
 function onTitlebarDblclick(e: MouseEvent) {
@@ -890,7 +893,7 @@ async function toolbarSave() {
 
 function toolbarSyncPdf() {
   const line = docStore.cursorLine || 1
-  window.dispatchEvent(new CustomEvent('synctex-forward', { detail: { line } }))
+  void syncTex.forward(line)
 }
 
 /** 常用环境：name → 插入片段（光标落在 $1 由 insert-text 放到末尾，尽量短） */
@@ -984,7 +987,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
             </button>
           </div>
             <div class="rail-body">
-              <FileTree @open-template-library="(dir?: string) => openTemplateLibrary(dir)" />
+              <FileTree @open-pdf="openWorkspacePdf" @open-template-library="(dir?: string) => openTemplateLibrary(dir)" />
             </div>
           </aside>
         </Transition>
@@ -1058,6 +1061,8 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
 
               <div class="menu-sep"></div>
 
+              <button class="menu-entry" :disabled="packaging || compileStore.isCompiling" @click="exportSubmission">{{ packaging ? '正在打包…' : '打包论文投稿文件…' }}</button>
+              <button class="menu-entry" @click="closeFileMenu(); historyDialog?.open()">草稿恢复与本地历史…</button>
               <button class="menu-entry" @click="runFileAction('open-pdf')">
                 <span>外部打开 PDF</span><span class="menu-key">F7</span>
               </button>
@@ -1086,7 +1091,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
           <button class="menu-btn" title="设置 (Ctrl+,)" @click="configStore.showSettings = true">设置</button>
           <button
             class="menu-btn"
-            :class="{ active: showWelcome }"
+            :class="{ active: showWelcome && !pdfOnly }"
             title="起始页"
             @click="goWelcome"
           >起始页</button>
@@ -1143,8 +1148,8 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
         <button
           class="icon-btn layout-btn"
           :class="{ active: showPreview }"
-          title="切换 PDF 预览 (Ctrl+Alt+P)"
-          @click="showPreview = !showPreview"
+          :title="syncTex.detached ? '停靠 PDF 预览' : '切换 PDF 预览 (Ctrl+Alt+P)'"
+          @click="syncTex.detached ? dockPreview() : showPreview = !showPreview"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
             <rect x="1" y="2" width="14" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
@@ -1192,7 +1197,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
       <div class="center-area">
         <div class="editor-preview">
           <!-- TEX 编辑器面板 -->
-          <div class="panel editor-panel" :style="showPreview && !showWelcome ? { flex: editorWidth } : { flex: 1 }">
+          <div v-if="!pdfOnly" class="panel editor-panel" :style="docked && !showWelcome ? { flex: editorWidth } : { flex: 1 }">
             <Tabs v-if="!showWelcome" />
             <div class="editor-stage">
               <!-- 编辑器工具栏 -->
@@ -1279,19 +1284,19 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
               </div>
 
                 <Welcome v-if="showWelcome" @new-file="newFile" @open-file="openFile" @open-folder="openFolder" @open-template-library="() => openTemplateLibrary()" />
-                <Editor v-else :show-search="showSearch" @close-search="showSearch = false" />
+                <Editor v-if="docStore.activeTab" v-show="!showWelcome" :show-search="showSearch" @close-search="showSearch = false" />
               </div>
             </div>
           </div>
 
           <!-- TEX/PDF 分割线 -->
           <Transition name="slide-x">
-            <div v-if="showPreview && !showWelcome" class="panel-divider v" @mousedown="startResize" @dblclick="editorWidth = 50"></div>
+            <div v-if="docked && !showWelcome" class="panel-divider v" @mousedown="startResize" @dblclick="editorWidth = 50"></div>
           </Transition>
 
           <!-- PDF 预览面板 -->
           <Transition name="slide-r">
-            <div v-if="showPreview && !showWelcome" class="panel preview-panel" :style="{ flex: 100 - editorWidth }">
+            <div v-if="pdfOnly || (docked && !showWelcome)" class="panel preview-panel" :style="{ flex: pdfOnly ? 1 : 100 - editorWidth }">
               <PdfViewer />
             </div>
           </Transition>
@@ -1333,7 +1338,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
       <template v-if="layoutMode === 'swap'">
         <div v-if="showSidebar && !distractionFree" class="panel-divider v" @mousedown="startSidebarResize"></div>
         <aside v-if="showSidebar && !distractionFree" class="panel sidebar-panel" :style="{ width: sidebarWidth + 'px' }">
-          <FileTree @open-template-library="(dir?: string) => openTemplateLibrary(dir)" />
+          <FileTree @open-pdf="openWorkspacePdf" @open-template-library="(dir?: string) => openTemplateLibrary(dir)" />
         </aside>
       </template>
     </div>
@@ -1349,6 +1354,8 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
       </div><!-- /.right-column -->
     </div><!-- /.app-shell -->
 
+    <div v-if="syncTex.notice" class="sync-notice" role="status">{{ syncTex.notice }}</div>
+    <HistoryDialog ref="historyDialog" />
     <Settings v-if="configStore.showSettings" />
 
     <TemplateLibrary
@@ -1380,6 +1387,24 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
 </template>
 
 <style scoped>
+.sync-notice {
+  position: fixed;
+  z-index: 500;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(80vw, 600px);
+  padding: 9px 14px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  box-shadow: 0 3px 16px #0002;
+  font-size: 13px;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
 .app-root {
   display: flex;
   flex-direction: column;
@@ -1402,9 +1427,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   flex-shrink: 0;
   min-width: 160px;
   max-width: 400px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(16px) saturate(1.5);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  background: var(--bg-secondary);
   border-right: 1px solid var(--glass-stroke, var(--border));
   box-shadow: var(--glass-shadow);
   overflow: hidden;
@@ -1510,10 +1533,14 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
 }
 
 .toolbar {
+  position: relative;
+  z-index: 50;
+  container-type: inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  height: var(--titlebar-height);
+  min-height: var(--titlebar-height);
   padding: 0 10px;
   background: var(--bg-primary);
   border-bottom: none;
@@ -1521,7 +1548,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   -webkit-app-region: drag;
   user-select: none;
 }
-.toolbar button { -webkit-app-region: no-drag; }
+.toolbar :deep(button) { -webkit-app-region: no-drag; }
 .toolbar-left {
   display: flex;
   align-items: center;
@@ -1551,7 +1578,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
 .menu-item-wrap {
   position: relative;
 }
-.menu-btn {
+.menu-bar :deep(.menu-btn) {
   font-size: 13px;
   padding: 4px 10px;
   white-space: nowrap;
@@ -1561,8 +1588,8 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   border: none;
   cursor: pointer;
 }
-.menu-btn:hover,
-.menu-btn.open {
+.menu-bar :deep(.menu-btn:hover),
+.menu-bar :deep(.menu-btn.open) {
   background: var(--bg-hover);
 }
 .menu-dropdown {
@@ -1570,9 +1597,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   top: calc(100% + 2px);
   left: 0;
   min-width: 220px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
@@ -1584,7 +1609,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   animation: softPop var(--dur-base) var(--ease-out);
 }
 [data-theme="light"] .menu-dropdown {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 .menu-entry {
@@ -1634,16 +1659,14 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   left: 100%;
   min-width: 240px;
   margin-left: 2px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(24px) saturate(1.8);
-  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
   animation: softPop var(--dur-base) var(--ease-out);
 }
 [data-theme="light"] .menu-dropdown.submenu {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.08);
 }
 .menu-empty {
@@ -1775,6 +1798,22 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   -webkit-app-region: drag;
 }
 
+@container (max-width: 750px) {
+  .toolbar-right { gap: 2px; }
+  .menu-bar :deep(.menu-btn) { padding-inline: 5px; }
+  .win-btn { width: 30px; }
+}
+@container (max-width: 610px) {
+  .menu-bar { gap: 0; }
+  .menu-bar :deep(.menu-btn) { padding-inline: 3px; font-size: 12px; }
+  .toolbar-right .icon-btn { width: 23px; }
+  .right-divider { display: none; }
+}
+@container (max-width: 505px) {
+  .toolbar-right { margin-left: auto; }
+  .win-btn { width: 24px; }
+}
+
 /* ===== 面板化布局 ===== */
 .main-body {
   display: flex;
@@ -1813,9 +1852,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   flex-shrink: 0;
   min-width: 160px;
   max-width: 400px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(16px) saturate(1.5);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  background: var(--bg-secondary);
   border-color: var(--glass-stroke, var(--border));
   box-shadow: var(--glass-shadow);
 }
@@ -1904,14 +1941,15 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
 .et-group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  flex-wrap: wrap;
 }
 .et-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 24px;
+  width: 32px;
+  height: 30px;
   padding: 0;
   border: none;
   background: transparent;
@@ -1920,6 +1958,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
 }
+.et-btn svg { width: 19px; height: 19px; }
 .et-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
@@ -1932,7 +1971,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   width: auto !important;
   min-width: 72px;
   max-width: none;
-  height: 24px;
+  height: 30px;
   flex-shrink: 0;
   padding: 0 10px;
   font-size: 12px;
@@ -1994,9 +2033,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   left: calc(36px + 14px + 1px + 8px);
   right: 10px;
   z-index: 50;
-  background: var(--glass-fill);
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke, rgba(255, 255, 255, 0.1));
   border-radius: 8px;
   box-shadow: var(--shadow-lg);
@@ -2073,7 +2110,7 @@ function onToolbarGlobalKeydown(e: KeyboardEvent) {
   display: none;
 }
 
-.menu-btn.active {
+.menu-bar :deep(.menu-btn.active) {
   background: var(--accent-light);
   color: var(--accent);
 }

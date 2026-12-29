@@ -5,21 +5,14 @@ export function renderMarkdown(text: string): string {
   if (!text) return ''
 
   try {
-    let html = escapeHtml(text)
-
-    // 未闭合代码块：流式中临时补全
-    const fenceCount = (html.match(/```/g) || []).length
-    if (fenceCount % 2 === 1) {
-      html += '\n```'
-    }
-
-    // 代码块 ```lang\n...\n```
-    html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_match, lang, code) => {
-      return `<pre class="md-code"><code>${code.trim()}</code></pre>`
-    })
-
-    // 行内代码
-    html = html.replace(/`([^`\n]+)`/g, '<code class="md-inline-code">$1</code>')
+    const blocks: string[] = []
+    const hold = (html: string) => `\u0000${blocks.push(html) - 1}\u0000`
+    let html = escapeHtml(text.replace(/\0/g, ''))
+    html = html.replace(/```[^\n`]*\r?\n([\s\S]*?)(?:```|$)/g,
+      (_, code) => hold(`<pre class="md-code"><code>${code}</code></pre>`))
+    html = html.replace(/`([^`\n]+)`/g, (_, code) => hold(`<code class="md-inline-code">${code}</code>`))
+    html = html.replace(/\[([^\]\n\0]+)\]\((https?:\/\/[^\s)\0]+)\)/gi,
+      (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`))
 
     // 标题
     html = html.replace(/^### (.+)$/gm, '<h4 class="md-h">$1</h4>')
@@ -46,9 +39,6 @@ export function renderMarkdown(text: string): string {
     // 分割线
     html = html.replace(/^---$/gm, '<hr class="md-hr" />')
 
-    // 链接
-    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-
     // LaTeX 块级公式 $$...$$（流式未闭合时跳过）
     html = html.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => {
       return `<div class="md-latex-block">${renderLatexBlock(tex.trim())}</div>`
@@ -68,6 +58,7 @@ export function renderMarkdown(text: string): string {
     html = html.replace(/\n\n/g, '</p><p>')
     html = html.replace(/\n/g, '<br />')
 
+    html = html.replace(/\0(\d+)\0/g, (_, index) => blocks[Number(index)])
     return `<p class="md-para">${html}</p>`
   } catch {
     // 渲染失败时退回纯文本，避免流式中断

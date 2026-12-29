@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { rememberLayout } from '../utils/workspacePrefs'
+import { ask, inform, tip } from '../utils/dialog'
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
 import { useDocStore } from '../stores/docs'
 import { useCompileStore } from '../stores/compile'
@@ -8,6 +10,7 @@ import Outline from './Outline.vue'
 import type { DirEntry } from '../types'
 
 const emit = defineEmits<{
+  (e: 'open-pdf', path: string): void
   (e: 'open-template-library', targetDir?: string): void
 }>()
 
@@ -42,13 +45,13 @@ const dropTargetPath = ref<string | null>(null)
 const extraOpen = ref<Set<string>>(new Set())
 /** 大纲默认展开，始终跟随当前打开的 .tex */
 const showOutline = ref(true)
-// 沿用旧版工作区和大纲展开、Git 收起时的高度比例。
-const layoutKey = 'moling.sidebar.101'
-const [treeWeight, , outlineWeight] = (localStorage.getItem(layoutKey) || '48,32,20').split(',').map(Number)
-const treeShare = ref(treeWeight > 0 && outlineWeight > 0 ? treeWeight / (treeWeight + outlineWeight) : 48 / 68)
+const treeShare = ref(48 / 68)
+const saveLayout = rememberLayout('sidebar', () => docStore.activeProject, {
+  treeShare, showOutline, workspaceOpen, projectsSectionOpen
+})
+onUnmounted(saveLayout)
 function resizeSidebar(fraction: number) {
   treeShare.value = Math.min(0.99, Math.max(0.01, fraction))
-  localStorage.setItem(layoutKey, [68 * treeShare.value, 32, 68 * (1 - treeShare.value)].join(','))
 }
 const treeFocused = ref(false)
 const treeScrollRef = ref<HTMLElement | null>(null)
@@ -346,7 +349,7 @@ async function pasteClipboard() {
     destDir = parentDirOf(sel[0].path)
   }
   if (!destDir) {
-    alert('请先打开工作区')
+    tip('请先打开工作区')
     return
   }
 
@@ -391,9 +394,9 @@ async function pasteClipboard() {
     await loadExtraTree(folder)
   }
   if (okCount === 0 && !clip.cut) {
-    alert('粘贴失败：目标目录不可写或源文件不存在')
+    inform('粘贴失败：目标目录不可写或源文件不存在')
   } else if (clip.cut && okCount === 0) {
-    alert('剪切失败：可能跨卷权限问题，请改用复制')
+    inform('剪切失败：可能跨卷权限问题，请改用复制')
   }
 }
 
@@ -403,10 +406,10 @@ async function deleteSelected() {
   const names = entries.map((e) => e.name)
   const msg = entries.length === 1
     ? (entries[0].isDirectory
-      ? `确定删除文件夹「${entries[0].name}」及其中所有文件？此操作不可撤销。`
-      : `确定删除文件「${entries[0].name}」？`)
-    : `确定删除选中的 ${entries.length} 项？\n\n${names.slice(0, 20).join('\n')}${names.length > 20 ? '\n…' : ''}\n\n此操作不可撤销。`
-  if (!confirm(msg)) return
+      ? `确定删除文件夹「${entries[0].name}」及其中所有文件？将移至回收站。`
+      : `确定移至回收站「${entries[0].name}」？`)
+    : `确定删除选中的 ${entries.length} 项？\n\n${names.slice(0, 20).join('\n')}${names.length > 20 ? '\n…' : ''}\n\n将移至回收站。`
+  if (!await ask(msg)) return
 
   let deleted = 0
   for (const entry of entries) {
@@ -428,7 +431,7 @@ async function deleteSelected() {
     if (folder.startsWith(docStore.projectRoot || '~~')) await loadExtraTree(folder)
   }
   if (deleted < entries.length) {
-    alert(`已删除 ${deleted}/${entries.length} 项，其余可能无权限或被占用`)
+    inform(`已删除 ${deleted}/${entries.length} 项，其余可能无权限或被占用`)
   }
 }
 
@@ -502,7 +505,7 @@ async function openEntry(entry: DirEntry) {
     if (selectedPaths.value.size === 0) setSingleSelect(entry.path)
   }
   if (/\.pdf$/i.test(entry.name)) {
-    compileStore.openPdfTab(entry.path)
+    emit('open-pdf', entry.path)
     return
   }
   if (/\.(tex|bib|sty|cls|md|txt|bbl|bst|dtx|ins|ltx|json|yaml|yml|toml|in|log|toc|aux|out|gitignore|gitattributes|gitmodules|latexmkrc|editorconfig|env|ini|conf|cfg)$/i.test(entry.name)) {
@@ -611,19 +614,19 @@ async function createNew() {
   if (!name) return
   const parent = createParentDir()
   if (!parent) {
-    alert('请先打开工作区')
+    tip('请先打开工作区')
     return
   }
   if (newIsDir.value) {
     const created = await window.electronAPI.createDir(parent, name)
     if (!created) {
-      alert('创建文件夹失败：可能已存在或无权限')
+      inform('创建文件夹失败：可能已存在或无权限')
       return
     }
   } else {
     const path = await window.electronAPI.createFile(parent, name)
     if (!path) {
-      alert('创建文件失败：可能已存在或无权限')
+      inform('创建文件失败：可能已存在或无权限')
       return
     }
     await docStore.openFile(path)
@@ -658,12 +661,12 @@ function removeFolderFromWorkspace(path: string) {
 
 async function deleteEntry(entry: DirEntry) {
   const msg = entry.isDirectory
-    ? `确定删除文件夹「${entry.name}」及其中所有文件？此操作不可撤销。`
-    : `确定删除文件「${entry.name}」？`
-  if (!confirm(msg)) return
+    ? `确定删除文件夹「${entry.name}」及其中所有文件？将移至回收站。`
+    : `确定移至回收站「${entry.name}」？`
+  if (!await ask(msg)) return
   const ok = await window.electronAPI.deleteFile(entry.path)
   if (!ok) {
-    alert('删除失败：可能无权限或文件被占用')
+    inform('删除失败：可能无权限或文件被占用')
     return
   }
   // 关闭路径落在删除范围内的标签 / PDF / 主文档
@@ -755,7 +758,7 @@ async function confirmRename(entry: DirEntry) {
   const newPath = entry.path.replace(/[^\\/]+$/, newName)
   const ok = await window.electronAPI.renameFile(entry.path, newPath)
   if (!ok) {
-    alert('重命名失败：可能已存在同名文件或无权限')
+    inform('重命名失败：可能已存在同名文件或无权限')
     return
   }
   // 目录重命名：同步其下已打开标签 / 主文档路径
@@ -908,7 +911,7 @@ async function revealInExplorer(entry: DirEntry) {
   try {
     await window.electronAPI.showInExplorer(entry.path)
   } catch (err: any) {
-    alert(`打开资源管理器失败：${err.message}`)
+    inform(`打开资源管理器失败：${err.message}`)
   }
 }
 
@@ -1022,13 +1025,13 @@ async function openFolderDialog() {
   await docStore.openOrAddWorkspace(path)
 }
 
-function exitWorkspace() {
+async function exitWorkspace() {
   if (!docStore.projectRoot) return
   const dirtyCount = docStore.tabs.filter((t) => t.isDirty).length
   const msg = dirtyCount > 0
     ? `退出当前工作区？\n\n已打开的 ${docStore.tabs.length} 个文件标签将全部关闭，其中 ${dirtyCount} 个有未保存更改（会丢失）。\n\n确定退出？`
     : `退出当前工作区？\n\n已打开的 ${docStore.tabs.length} 个文件标签将全部关闭。\n\n确定退出？`
-  if (!confirm(msg)) return
+  if (!await ask(msg, dirtyCount ? undefined : 'skipSavedExitPrompt')) return
   // 真正关闭所有标签与工作区状态
   docStore.tabs.splice(0, docStore.tabs.length)
   docStore.activeTabId = null
@@ -1841,9 +1844,7 @@ onUnmounted(() => {
 .ctx-menu {
   position: fixed;
   z-index: 10000;
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
@@ -1852,7 +1853,7 @@ onUnmounted(() => {
   animation: softPop var(--dur-base, 180ms) var(--ease-out, ease);
 }
 [data-theme="light"] .ctx-menu {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 .ctx-item {

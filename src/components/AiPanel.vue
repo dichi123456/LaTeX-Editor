@@ -254,6 +254,7 @@ async function send() {
   }
 
   // 构建文件上下文（告诉 AI 选中文本来自哪个文件）
+  const images = attachedFiles.value.filter(f => f.isImage).map(f => f.content)
   let fileContext = ''
   if (attachedFiles.value.length > 0) {
     const fileParts = attachedFiles.value.map((f) => {
@@ -263,7 +264,7 @@ async function send() {
         return `${ctx}：\n\`\`\`\n${f.content}\n\`\`\``
       }
       if (f.isImage) {
-        return `[图片: ${f.name}${(f as any).filePath ? ' @ ' + (f as any).filePath : ''}]\n![](${f.content})`
+        return `[图片: ${f.name}${(f as any).filePath ? ' @ ' + (f as any).filePath : ''}]`
       }
       const type = (f as any).type
       if (type === 'folder') {
@@ -282,7 +283,7 @@ async function send() {
   }
 
   inputText.value = ''
-  await aiStore.send(text, fileContext || undefined)
+  await aiStore.send(text, fileContext || undefined, images)
   scrollToBottom()
 }
 
@@ -390,15 +391,11 @@ async function saveEditUserMsg(msg: { id: string }) {
   // 找到该消息在数组中的索引，删除该条及之后所有消息（重新开始对话）
   const idx = aiStore.messages.findIndex((m) => m.id === msg.id)
   if (idx === -1) return
-  // 更新该条消息内容
-  aiStore.messages[idx].content = newContent
-  // 删除该消息之后的所有消息（AI 回复等）
-  aiStore.messages.splice(idx + 1)
-  aiStore.persistHistory()
+  const original = aiStore.messages[idx]
+  aiStore.messages.splice(idx)
   editingMsgId.value = null
   editingText.value = ''
-  // 重新发送
-  await aiStore.send(newContent, aiStore.messages[idx].fileContext)
+  await aiStore.send(newContent, original.fileContext, original.images)
   scrollToBottom()
 }
 
@@ -1197,9 +1194,7 @@ export default {
   height: 20px;
   max-height: 20px;
   padding: 0 6px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(12px) saturate(1.4);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-radius: 10px;
   font-size: 10px;
@@ -1432,9 +1427,7 @@ export default {
   word-break: break-word;
   max-height: 220px;
   overflow-y: auto;
-  background: var(--glass-fill);
-  backdrop-filter: blur(12px) saturate(1.4);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-left: 2px solid rgba(37, 99, 235, 0.35);
   border-radius: 6px;
@@ -1518,9 +1511,7 @@ export default {
 }
 .input-float-box {
   position: relative;
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-radius: 16px;
   padding: 6px 10px 6px;
@@ -1532,7 +1523,7 @@ export default {
 }
 [data-theme="dark"] .input-float-box,
 .theme-dark .input-float-box {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(255, 255, 255, 0.06);
   box-shadow:
     0 4px 24px rgba(0, 0, 0, 0.25),
@@ -1578,9 +1569,7 @@ export default {
   font-size: 10px;
   color: var(--text-tertiary);
   /* 与发送框/切换弹层统一：毛玻璃 85% */
-  background: var(--glass-fill);
-  backdrop-filter: blur(12px) saturate(1.4);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  background: var(--bg-secondary);
   padding: 0 8px;
   height: 28px;
   display: flex;
@@ -1640,9 +1629,7 @@ export default {
   left: auto;
   z-index: 100;
   /* 统一毛玻璃：--glass-fill 为 85% 不透明度（深/浅主题都走同一变量） */
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
@@ -1743,9 +1730,7 @@ export default {
   height: 20px;
   max-height: 20px;
   padding: 0 6px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(12px) saturate(1.4);
-  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-radius: 10px;
   font-size: 10px;

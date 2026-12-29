@@ -1,8 +1,17 @@
 <script setup lang="ts">
+import { inversePoint, visiblePages } from '../utils/pdfViewport'
+import { useSyncTexStore } from '../stores/synctex'
 import { ref, watch, onMounted, onUnmounted, nextTick, inject } from 'vue'
 import { DEFAULT_COMPILE_MODE, useCompileStore } from '../stores/compile'
 import type { CompileMode } from '../stores/compile'
 
+const standalone = location.hash === '#pdf'
+async function detach() {
+  const path = compileStore.activePdfTab?.path
+  if (!path) return
+  try { syncTex.detached = await window.electronAPI.detachPdf(path, currentPage.value) }
+  catch (e) { error.value = '无法打开独立预览。' + String(e) }
+}
 const compileStore = useCompileStore()
 const compileDoc = inject<(mode?: CompileMode) => Promise<void>>('compileDoc', async () => {})
 
@@ -10,6 +19,7 @@ const compileDoc = inject<(mode?: CompileMode) => Promise<void>>('compileDoc', a
 const showCompileMenu = ref(false)
 const compileMode = ref<CompileMode>(DEFAULT_COMPILE_MODE)
 const MODE_LABELS: Record<CompileMode, string> = {
+  auto: '自动编译',
   quick: '快速编译',
   full: '完整编译',
   clean: '从头编译'
@@ -63,7 +73,13 @@ const pageInput = ref<string>('')
 let pdfDoc: any = null
 let pageCanvases: HTMLCanvasElement[] = []
 let pageTextLayers: HTMLElement[] = []
-let scrollObserver: IntersectionObserver | null = null
+let loadGen = 0
+let scrollFrame = 0
+const resident = new Set<number>()
+const renderedPages = new Map<number, {
+  cleanup(): void
+  getViewport(params: { scale: number; rotation: number }): { width: number; height: number }
+}>()
 // 渲染代数：缩放/加载变化时作废未完成任务，避免并发渲染发黑
 let renderGen = 0
 const renderTasks = new Map<number, any>()
@@ -71,8 +87,6 @@ const textRendered = new Set<number>()
 let pdfjs: any = null
 // 当前已加载的 PDF 路径（用于避免重复加载）
 let loadedPath: string | null = null
-// pdfReloadToken 刚强制刷新过，activePdfTabId watch 跳过一次
-let skipNextTabLoad = false
 
 async function loadPdfjs() {
   if (pdfjs) return pdfjs
@@ -91,61 +105,45 @@ async function loadPdfjs() {
 
 async function loadPdf(path: string) {
   if (!path) return
-  const lib = await loadPdfjs()
-  if (!lib) return
-
-  loading.value = true
+  const request = ++loadGen
+  const same = loadedPath === path
+  loading.value = !same
   error.value = ''
-  hasPdf.value = false
-
   try {
-    if (pdfDoc) {
-      try { await pdfDoc.destroy() } catch { /* ignore */ }
-      pdfDoc = null
-    }
-
-    let data: ArrayBuffer | null = null
-    if (window.electronAPI?.readPdf) {
-      const b64 = await window.electronAPI.readPdf(path)
-      if (b64) {
-        const binary = atob(b64)
-        const bytes = new Uint8Array(binary.length)
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-        data = bytes.buffer
-      }
-    }
-    if (!data) {
-      const winPath = path.replace(/\\/g, '/')
-      const url = winPath.startsWith('/') ? `file://${winPath}` : `file:///${winPath}`
-      const resp = await fetch(url)
-      if (!resp.ok) throw new Error(`fetch failed: ${resp.status}`)
-      data = await resp.arrayBuffer()
-    }
-
-    const doc = await lib.getDocument({ data }).promise
+    const lib = await loadPdfjs()
+    if (!lib) throw new Error('PDF.js 加载失败')
+    const data = await window.electronAPI.readPdf(path)
+    if (request !== loadGen) return
+    if (!data) throw new Error('文件不可读取')
+    const doc = await lib.getDocument({ data, isEvalSupported: false }).promise
+    if (request !== loadGen) { void doc.destroy(); return }
+    const previous = pdfDoc
     pdfDoc = doc
     totalPages.value = doc.numPages
-    currentPage.value = 1
     hasPdf.value = true
-    rotation.value = 0
-    pageInput.value = '1'
+    if (!same) {
+      rotation.value = 0
+      currentPage.value = 1
+      pagesRef.value?.replaceChildren()
+    }
     loadedPath = path
-
+    loading.value = false
     await nextTick()
-    await new Promise((r) => setTimeout(r, 80))
-    await renderAllPages()
-    setupScrollTracking()
+    if (request !== loadGen) { void previous?.destroy(); return }
+    try { await renderAllPages() } finally { void previous?.destroy() }
+    if (request !== loadGen) return
     await loadOutline()
     if (containerRef.value) {
       lastW = containerRef.value.clientWidth
       lastH = containerRef.value.clientHeight
     }
-    ensureVisibleTextLayers()
+    updateViewport()
   } catch (err: any) {
+    if (request !== loadGen) return
     console.error('[PdfViewer] loadPdf error:', err)
     error.value = `无法加载 PDF：${err?.message || err}`
   } finally {
-    loading.value = false
+    if (request === loadGen) loading.value = false
   }
 }
 
@@ -166,33 +164,82 @@ async function renderAllPages() {
   }
   if (gen !== renderGen) return
 
-  container.innerHTML = ''
+  const first = await pdfDoc.getPage(1)
+  if (gen !== renderGen) return
+  const size = first.getViewport({ scale: scale.value, rotation: rotation.value })
+  const root = containerRef.value!
+  const anchor = container.children[Math.min(currentPage.value, totalPages.value) - 1] as HTMLElement
+  const fraction = anchor ? (root.getBoundingClientRect().top - anchor.getBoundingClientRect().top) / Math.max(1, anchor.clientHeight) : 0
+  while (container.children.length > totalPages.value) container.lastElementChild?.remove()
   pageCanvases = []
   pageTextLayers = []
-  textRendered.clear()
-
   for (let i = 1; i <= totalPages.value; i++) {
-    const wrapper = document.createElement('div')
-    wrapper.className = 'pdf-page-wrapper'
-    wrapper.dataset.page = String(i)
-    const canvas = document.createElement('canvas')
-    canvas.className = 'pdf-page-canvas'
-    wrapper.appendChild(canvas)
-    const textLayer = document.createElement('div')
-    textLayer.className = 'textLayer'
-    wrapper.appendChild(textLayer)
-    container.appendChild(wrapper)
-    pageCanvases.push(canvas)
-    pageTextLayers.push(textLayer)
+    let wrapper = container.children[i - 1] as HTMLElement
+    if (!wrapper) {
+      wrapper = document.createElement('div')
+      wrapper.className = 'pdf-page-wrapper'
+      wrapper.dataset.page = String(i)
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 0
+      canvas.className = 'pdf-page-canvas'
+      const layer = document.createElement('div')
+      layer.className = 'textLayer'
+      wrapper.append(canvas, layer)
+      container.appendChild(wrapper)
+    }
+    wrapper.style.width = Math.floor(size.width) + 'px'
+    wrapper.style.height = Math.floor(size.height) + 'px'
+    pageCanvases.push(wrapper.firstElementChild as HTMLCanvasElement)
+    pageTextLayers.push(wrapper.children[1] as HTMLElement)
   }
+  // 在首屏绘制之前恢复页码，避免平滑滚动与分栏宽度变化相互打断。
+  if (syncTex.initialPage) {
+    const index = Math.min(syncTex.initialPage, totalPages.value) - 1
+    const wrapper = container.children[index] as HTMLElement
+    root.scrollTo({ top: wrapper.offsetTop - 12, behavior: 'instant' })
+    syncTex.initialPage = 0
+  } else if (anchor) root.scrollTop += anchor.getBoundingClientRect().top - root.getBoundingClientRect().top + fraction * anchor.clientHeight
+  else root.scrollTop = 0
+  updateViewport()
+}
 
-  for (let i = 1; i <= totalPages.value; i++) {
-    if (gen !== renderGen) return
-    await renderPageToCanvas(i, gen)
-    // 让出主线程，避免连续画页时合成器花屏
-    await new Promise((r) => setTimeout(r, 0))
+function discardPage(n: number) {
+  resident.delete(n)
+  renderedPages.get(n)?.cleanup()
+  renderedPages.delete(n)
+  renderTasks.get(n)?.cancel()
+  renderTasks.delete(n)
+  textLayerInstances.get(n)?.cancel()
+  textLayerInstances.delete(n)
+  textLayerPending.delete(n)
+  textRendered.delete(n)
+  const canvas = pageCanvases[n - 1]
+  if (canvas) {
+    canvas.width = canvas.height = 0
+    canvas.parentElement?.classList.remove('is-ready')
+    pageTextLayers[n - 1].replaceChildren()
   }
-  bindTextLayerToggle()
+}
+
+function updateViewport() {
+  const root = containerRef.value
+  const pages = pagesRef.value?.children
+  if (!root || !pages?.length || !pdfDoc || !root.clientHeight) return
+  const rect = root.getBoundingClientRect()
+  const { startPage, endPage, current } = visiblePages(pages, rect)
+  for (const n of resident) if (n < startPage || n > endPage) discardPage(n)
+  currentPage.value = current
+  pageInput.value = String(current)
+  for (let n = startPage; n <= endPage; n++) {
+    if (resident.has(n)) continue
+    resident.add(n)
+    void renderPageToCanvas(n)
+  }
+}
+
+function trackScroll() {
+  if (scrollFrame) return
+  scrollFrame = requestAnimationFrame(() => { scrollFrame = 0; updateViewport() })
 }
 
 function cancelAllRenders() {
@@ -200,6 +247,13 @@ function cancelAllRenders() {
     try { task?.cancel?.() } catch { /* ignore */ }
   }
   renderTasks.clear()
+  for (const layer of textLayerInstances.values()) layer.cancel?.()
+  textLayerInstances.clear()
+  textLayerPending.clear()
+  textRendered.clear()
+  for (const page of renderedPages.values()) page.cleanup()
+  renderedPages.clear()
+  resident.clear()
 }
 
 /** 按当前容器尺寸计算适配缩放（不触发重绘） */
@@ -234,9 +288,9 @@ async function renderTextLayer(pageNum: number) {
     const textLayerDiv = pageTextLayers[pageNum - 1]
     const canvas = pageCanvases[pageNum - 1]
     if (!pdfDoc || !textLayerDiv || !canvas) return
-    const lib = await loadPdfjs()
-    if (!lib?.TextLayer) return
     const gen = renderGen
+    const lib = await loadPdfjs()
+    if (!lib?.TextLayer || gen !== renderGen || !pdfDoc) return
     try {
       // 先关掉上一实例，避免叠字
       const prevLayer = textLayerInstances.get(pageNum)
@@ -245,7 +299,7 @@ async function renderTextLayer(pageNum: number) {
         textLayerInstances.delete(pageNum)
       }
       const page = await pdfDoc.getPage(pageNum)
-      if (gen !== renderGen) return
+      if (gen !== renderGen || canvas !== pageCanvases[pageNum - 1] || !resident.has(pageNum)) return
       const cssW = canvas.clientWidth || parseFloat(canvas.style.width) || 0
       const cssH = canvas.clientHeight || parseFloat(canvas.style.height) || 0
       if (cssW < 2 || cssH < 2) return
@@ -265,7 +319,7 @@ async function renderTextLayer(pageNum: number) {
       })
       textLayerInstances.set(pageNum, layer)
       await layer.render()
-      if (gen !== renderGen) {
+      if (gen !== renderGen || canvas !== pageCanvases[pageNum - 1] || !resident.has(pageNum)) {
         textLayerDiv.innerHTML = ''
         return
       }
@@ -276,7 +330,7 @@ async function renderTextLayer(pageNum: number) {
         textRendered.delete(pageNum)
       }
     } finally {
-      textLayerPending.delete(pageNum)
+      if (gen === renderGen && canvas === pageCanvases[pageNum - 1]) textLayerPending.delete(pageNum)
     }
   })()
 
@@ -284,44 +338,20 @@ async function renderTextLayer(pageNum: number) {
   return task
 }
 
-/** 需要选中文字时开启文字层交互；平时关闭避免脏字/抢事件 */
-function bindTextLayerToggle() {
-  const root = pagesRef.value
-  if (!root) return
-  root.onmousedown = (e: MouseEvent) => {
-    if (e.button !== 0) return
-    // 按住 Alt 或拖选时启用文字层（Ctrl+点击仍走反向同步）
-    if (e.altKey || e.shiftKey) {
-      root.querySelectorAll('.textLayer').forEach((el) => el.classList.add('enabled'))
-    }
-  }
-  // 双击选词：短暂启用文字层
-  root.ondblclick = () => {
-    root.querySelectorAll('.textLayer').forEach((el) => el.classList.add('enabled'))
-  }
-}
-
 async function renderPageToCanvas(pageNum: number, gen: number = renderGen) {
   if (!pdfDoc) return
-  const canvas = pageCanvases[pageNum - 1]
-  if (!canvas) return
-  const textLayerDiv = pageTextLayers[pageNum - 1] || null
-  const prev = renderTasks.get(pageNum)
-  if (prev) {
-    try { prev.cancel?.() } catch { /* ignore */ }
-    renderTasks.delete(pageNum)
-  }
-  if (textLayerDiv) {
-    textLayerDiv.innerHTML = ''
-    textLayerDiv.classList.remove('enabled')
-    textRendered.delete(pageNum)
-    textLayerInstances.delete(pageNum)
-  }
+  const old = pageCanvases[pageNum - 1]
+  if (!old) return
+  const canvas = document.createElement('canvas')
+  canvas.className = 'pdf-page-canvas'
   try {
     const page = await pdfDoc.getPage(pageNum)
-    if (gen !== renderGen) return
+    if (gen !== renderGen || !resident.has(pageNum) || renderTasks.has(pageNum) || pageCanvases[pageNum - 1] !== old) return
     const cssViewport = page.getViewport({ scale: scale.value, rotation: rotation.value })
-    const outputScale = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2)
+    renderedPages.set(pageNum, page)
+    const distance = Math.abs(pageNum - currentPage.value)
+    const pixelLimit = distance >= 2 ? 1_200_000 : 4_000_000
+    const outputScale = Math.min(Math.max(window.devicePixelRatio || 1, 1.2), 2, Math.sqrt(pixelLimit / (cssViewport.width * cssViewport.height)))
     // 用「渲染视口」直接吃掉 HiDPI，避免 transform 与 css 尺寸不一致导致空白页
     const renderViewport = page.getViewport({ scale: scale.value * outputScale, rotation: rotation.value })
     const cssW = Math.max(1, Math.floor(cssViewport.width))
@@ -342,60 +372,42 @@ async function renderPageToCanvas(pageNum: number, gen: number = renderGen) {
     })
     renderTasks.set(pageNum, task)
     await task.promise
-    if (gen !== renderGen) return
+    if (gen !== renderGen || renderTasks.get(pageNum) !== task) return
     renderTasks.delete(pageNum)
-    canvas.parentElement?.classList.add('is-ready')
+    const wrapper = old.parentElement!
+    wrapper.style.width = canvas.style.width
+    wrapper.style.height = canvas.style.height
+    old.replaceWith(canvas)
+    old.width = old.height = 0
+    pageCanvases[pageNum - 1] = canvas
+    wrapper.classList.add('is-ready')
+    const layer = document.createElement('div')
+    layer.className = 'textLayer'
+    pageTextLayers[pageNum - 1].replaceWith(layer)
+    pageTextLayers[pageNum - 1] = layer
+    void renderTextLayer(pageNum)
   } catch (err: any) {
+    if (gen !== renderGen || err?.name === 'RenderingCancelledException') return
     renderTasks.delete(pageNum)
-    if (err?.name === 'RenderingCancelledException') return
-    canvas.parentElement?.classList.add('is-ready')
-    console.warn(`渲染第 ${pageNum} 页失败:`, err)
-  }
-}
-
-/** 视口附近页面才补文字层，降低卡顿 */
-function ensureVisibleTextLayers() {
-  if (!pagesRef.value || !containerRef.value) return
-  const root = containerRef.value
-  const rootRect = root.getBoundingClientRect()
-  for (let i = 1; i <= totalPages.value; i++) {
-    if (textRendered.has(i)) continue
-    const wrapper = pagesRef.value.querySelector(`[data-page="${i}"]`) as HTMLElement | null
-    if (!wrapper) continue
-    const r = wrapper.getBoundingClientRect()
-    // 与容器相交（略扩展一屏预载）
-    if (r.bottom >= rootRect.top - root.clientHeight && r.top <= rootRect.bottom + root.clientHeight) {
-      void renderTextLayer(i)
-    }
+    console.warn(`渲染第 ${pageNum} 页失败`, err)
   }
 }
 
 async function fitWidth() {
   if (!pdfDoc || !containerRef.value) return
   fitMode.value = 'width'
-  await computeFitScale()
   await rerenderAll()
 }
 
 async function fitPage() {
   if (!pdfDoc || !containerRef.value) return
   fitMode.value = 'page'
-  await computeFitScale()
   await rerenderAll()
 }
 
 function zoomIn() { fitMode.value = 'custom'; scale.value = Math.min(4, scale.value + 0.15); void rerenderAll() }
 function zoomOut() { fitMode.value = 'custom'; scale.value = Math.max(0.3, scale.value - 0.15); void rerenderAll() }
-async function rerenderAll() {
-  const gen = ++renderGen
-  cancelAllRenders()
-  for (let i = 1; i <= totalPages.value; i++) {
-    if (gen !== renderGen) return
-    await renderPageToCanvas(i, gen)
-    await new Promise((r) => setTimeout(r, 0))
-  }
-  if (gen === renderGen) ensureVisibleTextLayers()
-}
+const rerenderAll = renderAllPages
 
 /** 当前适配模式下重算缩放（窗口/面板尺寸变化时调用） */
 async function applyFitMode() {
@@ -422,7 +434,7 @@ function onContainerResize() {
   lastH = h
   if (resizeTimer) clearTimeout(resizeTimer)
   resizeTimer = setTimeout(() => {
-    void applyFitMode().then(() => ensureVisibleTextLayers())
+    void applyFitMode().then(() => updateViewport())
   }, 180)
 }
 
@@ -506,27 +518,6 @@ function outlineClick(item: PdfOutlineItem) {
   if (item.page) scrollToPage(item.page)
 }
 
-function setupScrollTracking() {
-  if (scrollObserver) scrollObserver.disconnect()
-  if (!pagesRef.value) return
-  bindTextLayerToggle()
-  scrollObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          const pageNum = parseInt((entry.target as HTMLElement).dataset.page || '1', 10)
-          currentPage.value = pageNum
-          pageInput.value = String(currentPage.value)
-          void renderTextLayer(pageNum)
-        }
-      }
-    },
-    { root: containerRef.value, threshold: 0.2 }
-  )
-  pagesRef.value.querySelectorAll('.pdf-page-wrapper').forEach((w) => scrollObserver!.observe(w))
-  ensureVisibleTextLayers()
-}
-
 function scrollToPage(pageNum: number) {
   if (!pagesRef.value || !containerRef.value) return
   const wrapper = pagesRef.value.querySelector(`[data-page="${pageNum}"]`) as HTMLElement
@@ -540,6 +531,7 @@ function scrollToPage(pageNum: number) {
 function prevPage() { if (currentPage.value > 1) scrollToPage(currentPage.value - 1) }
 function nextPage() { if (currentPage.value < totalPages.value) scrollToPage(currentPage.value + 1) }
 
+function closeWindow() { window.close() }
 function openExternal() {
   const tab = compileStore.activePdfTab
   if (tab) window.electronAPI.openPdfExternal(tab.path)
@@ -551,67 +543,70 @@ async function exportPdf() {
 }
 
 // SyncTeX
-function onSyncTexGotoPdf(e: Event) {
-  const detail = (e as CustomEvent).detail
+const syncTex = useSyncTexStore()
+if (standalone) watch(currentPage, page => {
+  if (loadedPath) window.electronAPI.pdfRelay({ kind: 'position', path: loadedPath, page })
+})
+watch(() => syncTex.target, detail => {
   if (detail?.page) {
     currentPage.value = detail.page
-    scrollToPage(detail.page)
+    const root = containerRef.value
+    const wrapper = pageCanvases[detail.page - 1]?.parentElement
+    if (!root || !wrapper || detail.x == null || detail.y == null) return scrollToPage(detail.page)
+    let x = detail.x * scale.value, y = detail.y * scale.value
+    const rot = (rotation.value % 360 + 360) % 360
+    if (rot === 90) [x, y] = [wrapper.clientWidth - y, x]
+    if (rot === 180) [x, y] = [wrapper.clientWidth - x, wrapper.clientHeight - y]
+    if (rot === 270) [x, y] = [y, wrapper.clientHeight - x]
+    const r = wrapper.getBoundingClientRect()
+    const box = root.getBoundingClientRect()
+    root.scrollBy(r.left - box.left + x - root.clientWidth / 2, r.top - box.top + y - root.clientHeight / 2)
+    updateViewport()
+    const mark = document.createElement('div')
+    mark.style.cssText = `position:absolute;pointer-events:none;z-index:3;left:${Math.max(0, x-10)}px;top:${y-15}px;width:112px;height:24px;background:#ffc40065;border:2px solid #ed9a00;border-radius:4px`
+    wrapper.append(mark)
+    mark.animate([{ opacity: 1, offset: 0.5 }, { opacity: 0 }], 2000).onfinish = () => mark.remove()
   }
+})
+
+let inverseTimer: ReturnType<typeof setTimeout> | undefined
+function cancelPendingClick() {
+  clearTimeout(inverseTimer)
+  inverseTimer = undefined
 }
 
 function onContainerClick(e: MouseEvent) {
-  // Ctrl+Click / Ctrl+Meta+Click 反向同步
-  if (!e.ctrlKey && !e.metaKey) return
-  triggerInverseSearch(e)
-}
-
-function onContainerDblClick(e: MouseEvent) {
-  // 双击反向同步（无需按 Ctrl）
-  triggerInverseSearch(e)
-}
-
-async function triggerInverseSearch(e: MouseEvent) {
-  if (!pdfDoc) return
-  const target = e.target as HTMLElement
-  const wrapper = target.closest('.pdf-page-wrapper') as HTMLElement
-  if (!wrapper) return
-  const pageNum = parseInt(wrapper.dataset.page || '1', 10)
-  const canvas = pageCanvases[pageNum - 1]
-  if (!canvas) return
+  cancelPendingClick()
+  if (e.button !== 0 || e.shiftKey || e.altKey || e.detail > 1 || !(e.target instanceof Element)) return
+  const wrapper = e.target.closest<HTMLElement>('.pdf-page-wrapper.is-ready')
+  if (!wrapper || !loadedPath) return
+  const path = loadedPath
+  const page = Number(wrapper.dataset.page)
+  const canvas = pageCanvases[page - 1]
+  const base = renderedPages.get(page)?.getViewport({ scale: 1, rotation: 0 })
+  if (!canvas || !base) return
   const rect = canvas.getBoundingClientRect()
-  const clickX = e.clientX - rect.left
-  const clickY = e.clientY - rect.top
-  // 将屏幕坐标换算为 PDF 原始 pt，并处理旋转
-  let x = clickX / scale.value
-  let y = clickY / scale.value
-  const rot = ((rotation.value % 360) + 360) % 360
-  let pdfW = 0
-  let pdfH = 0
-  try {
-    const page = await pdfDoc.getPage(pageNum)
-    const base = page.getViewport({ scale: 1, rotation: 0 })
-    pdfW = base.width
-    pdfH = base.height
-  } catch { /* ignore */ }
-  if (rot === 90) {
-    const ny = pdfW - x
-    x = y
-    y = ny
-  } else if (rot === 180) {
-    x = pdfW - x
-    y = pdfH - y
-  } else if (rot === 270) {
-    const nx = pdfH - y
-    y = x
-    x = nx
+  if (!rect.width || !rect.height) return
+  const u = (e.clientX - rect.left) / rect.width
+  const v = (e.clientY - rect.top) / rect.height
+  if (u < 0 || u > 1 || v < 0 || v > 1) return
+  const { x, y } = inversePoint(u, v, base.width, base.height, rotation.value)
+  const jump = () => {
+    // 点击时已得到 PDF 坐标，分栏重排替换画布后仍然有效。
+    if (path !== compileStore.activePdfTab?.path || loadedPath !== path) return
+    if (standalone) window.electronAPI.pdfRelay({ kind: 'inverse', path, page, x, y })
+    else void syncTex.backward(page, x, y)
   }
-  window.dispatchEvent(new CustomEvent('synctex-backward', {
-    detail: {
-      page: pageNum,
-      x: Math.max(0, x),
-      y: Math.max(0, y)
-    }
-  }))
+  if (e.ctrlKey || e.metaKey) return jump()
+  // 给双击选词留出时间，拖选文字时保留 PDF 焦点。
+  const selecting = () => {
+    const selection = window.getSelection()
+    return selection && !selection.isCollapsed && pagesRef.value?.contains(selection.anchorNode)
+  }
+  if (selecting()) return
+  inverseTimer = setTimeout(() => {
+    if (!selecting()) jump()
+  }, 300)
 }
 
 function onWheel(e: WheelEvent) {
@@ -651,79 +646,57 @@ function onPdfDragEnd() {
 }
 
 // ===== 标签页联动 =====
-// 编译成功后：打开/激活 PDF 标签并强制刷新内容
+// 将同一次编译的标签切换和刷新合并成一次加载。
 watch(
-  () => compileStore.pdfReloadToken,
-  async (token) => {
-    if (!token) return
-    const path = compileStore.lastResult?.pdfPath
-    if (!path || !compileStore.lastResult?.success) return
-
-    const keepPage = currentPage.value
-    const existing = compileStore.pdfTabs.find((t) => t.path === path)
-    if (existing) {
-      // 仅当 id 变化时 activePdfTabId watch 才会触发，此时跳过其加载
-      if (compileStore.activePdfTabId !== existing.id) {
-        skipNextTabLoad = true
-        compileStore.activePdfTabId = existing.id
-      }
-    } else {
-      skipNextTabLoad = true
-      compileStore.openPdfTab(path)
-    }
-
-    await nextTick()
-    await loadPdf(path)
-    if (keepPage > 1 && keepPage <= totalPages.value) {
-      await nextTick()
-      await new Promise((r) => setTimeout(r, 100))
-      scrollToPage(keepPage)
-    }
-  }
-)
-
-// 切换标签时加载对应 PDF
-watch(
-  () => compileStore.activePdfTabId,
-  async () => {
-    if (skipNextTabLoad) {
-      skipNextTabLoad = false
-      return
-    }
+  [() => compileStore.activePdfTabId, () => compileStore.pdfReloadToken],
+  () => {
     const tab = compileStore.activePdfTab
     if (tab) {
-      // 同路径已加载则跳过
-      if (loadedPath === tab.path && hasPdf.value) return
-      await nextTick()
-      await loadPdf(tab.path)
+      void loadPdf(tab.path)
     } else {
+      releasePreview()
       hasPdf.value = false
+      error.value = ''
       loadedPath = null
-      if (pdfDoc) { try { pdfDoc.destroy() } catch {} ; pdfDoc = null }
-      if (pagesRef.value) pagesRef.value.innerHTML = ''
+      pagesRef.value?.replaceChildren()
     }
   }
 )
 
 onMounted(() => {
-  window.addEventListener('synctex-goto-pdf', onSyncTexGotoPdf)
   document.addEventListener('click', closeCompileMenu)
   bindResizeWatch()
-  bindTextLayerToggle()
+  // 从起始页直接打开 PDF 时，标签在预览组件挂载前已经选中。
+  const tab = compileStore.activePdfTab
+  if (tab) void loadPdf(tab.path)
 })
 
+function releasePreview() {
+  cancelPendingClick()
+  loadGen++
+  renderGen++
+  loading.value = false
+  cancelAnimationFrame(scrollFrame)
+  scrollFrame = 0
+  cancelAllRenders()
+  void pdfDoc?.destroy()
+  pdfDoc = null
+  for (const canvas of pageCanvases) canvas.width = canvas.height = 0
+  pageCanvases = []
+  pageTextLayers = []
+}
+
 onUnmounted(() => {
-  window.removeEventListener('synctex-goto-pdf', onSyncTexGotoPdf)
   document.removeEventListener('click', closeCompileMenu)
   unbindResizeWatch()
-  if (scrollObserver) scrollObserver.disconnect()
+  releasePreview()
 })
 </script>
 
 <template>
   <div class="pdf-viewer">
     <!-- PDF 标签栏（始终显示以与编辑器标签对齐） -->
-    <div class="pdf-tabs-bar">
+    <div v-if="!standalone" class="pdf-tabs-bar">
       <template v-if="compileStore.pdfTabs.length > 0">
         <div
           v-for="tab in compileStore.pdfTabs"
@@ -753,7 +726,7 @@ onUnmounted(() => {
     <div class="pdf-stage">
       <div class="pdf-toolbar glass-toolbar">
       <!-- 编译：固定 75% 编译 + 25% 下拉三角；进度不改按钮文案 -->
-      <div class="compile-dropdown">
+      <div v-if="!standalone" class="compile-dropdown">
         <button
           class="compile-main-btn"
           :disabled="compileStore.isCompiling"
@@ -834,7 +807,9 @@ onUnmounted(() => {
         <button title="顺时针旋转 90°" @click="rotateRight" :disabled="!hasPdf">↻</button>
       </div>
       <div class="pdf-toolbar-group">
-        <button title="外部打开" @click="openExternal" :disabled="!hasPdf">外部</button>
+        <button v-if="!standalone" title="在副屏或独立窗口预览 PDF" @click="detach" :disabled="!hasPdf">独立窗口</button>
+        <button v-else title="返回主窗口" @click="closeWindow">停靠</button>
+        <button title="外部打开"  @click="openExternal" :disabled="!hasPdf">外部</button>
         <button title="导出 PDF" @click="exportPdf" :disabled="!hasPdf">导出</button>
       </div>
     </div>
@@ -884,7 +859,7 @@ onUnmounted(() => {
       </aside>
 
       <!-- PDF 内容区 -->
-      <div ref="containerRef" class="pdf-scroll-container" @click="onContainerClick" @dblclick="onContainerDblClick" @wheel="onWheel">
+      <div ref="containerRef" class="pdf-scroll-container" @pointerdown="cancelPendingClick" @click="onContainerClick" @scroll.passive="trackScroll" @wheel="onWheel">
         <div v-if="loading" class="pdf-status">正在加载 PDF…</div>
         <div v-else-if="error" class="pdf-status error">{{ error }}</div>
         <div v-else-if="!hasPdf" class="pdf-status empty">
@@ -1029,8 +1004,6 @@ onUnmounted(() => {
   box-sizing: border-box;
   overflow: hidden;
   background: rgba(37, 99, 235, 0.8);
-  backdrop-filter: blur(14px) saturate(1.6);
-  -webkit-backdrop-filter: blur(14px) saturate(1.6);
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 0;
@@ -1119,9 +1092,7 @@ onUnmounted(() => {
   top: calc(100% + 4px);
   left: 0;
   z-index: 100;
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
@@ -1248,8 +1219,8 @@ onUnmounted(() => {
   flex: 1;
   overflow-y: auto;
   overflow-x: auto;
+  scrollbar-gutter: stable;
   padding: 12px 12px 8px;
-  scroll-behavior: smooth;
   min-width: 0;
   cursor: default;
   scrollbar-color: var(--scrollbar-thumb) transparent;
@@ -1343,6 +1314,16 @@ onUnmounted(() => {
   background: transparent !important;
   forced-color-adjust: none;
   transform-origin: 0 0;
+}
+/* PDF.js 的文本坐标始终使用未旋转的页面，文字选择层需要与画布一起旋转。 */
+.pdf-page-wrapper > .textLayer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+.pdf-page-wrapper > .textLayer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+.pdf-page-wrapper > .textLayer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
 }
 .pdf-page-wrapper > .textLayer span,
 .pdf-page-wrapper > .textLayer .markedContent,

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { ask } from '../utils/dialog'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDocStore } from '../stores/docs'
+import GitDiff from './GitDiff.vue'
 import GitGraph from './GitGraph.vue'
 import type { GitAction, GitResult } from '../types/git'
 
@@ -8,6 +10,7 @@ const props = defineProps<{ visible: boolean; projects: { name: string; path: st
 const docs = useDocStore()
 const emit = defineEmits<{ hide: [] }>()
 const project = ref(docs.activeProject || '')
+const diff = ref<InstanceType<typeof GitDiff>>()
 const graphOpen = ref(true)
 const graphVersion = ref(0)
 const repo = ref<GitResult | null>(null)
@@ -56,11 +59,11 @@ onMounted(() => window.addEventListener('focus', refresh))
 onUnmounted(() => window.removeEventListener('focus', refresh))
 
 const labels = { init: '初始化', stage: '暂存', commitPush: '提交并推送', unstage: '取消暂存', commit: '提交', clone: '克隆', fetch: '获取', push: '推送' }
-async function run(action: Exclude<GitAction, 'status' | 'history'>, value = '') {
+async function run(action: Exclude<GitAction, 'status' | 'history' | 'diff'>, value = '') {
   if (busy.value) return
   let cwd = project.value
-  if (action === 'push' && !confirm('确定推送当前分支到远端？\n' + repo.value?.branch)) return
-  if (action === 'init' && !confirm('在此目录初始化 Git 仓库？\n' + cwd)) return
+  if (action === 'push' && !await ask('确定推送当前分支到远端？\n' + repo.value?.branch)) return
+  if (action === 'init' && !await ask('在此目录初始化 Git 仓库？\n' + cwd)) return
   ++sequence
   busy.value = labels[action] + '中…'
   error.value = notice.value = ''
@@ -70,10 +73,11 @@ async function run(action: Exclude<GitAction, 'status' | 'history'>, value = '')
       const all = snapshot.files || []
       if (!all.length) throw new Error('没有可提交的更改')
       const index = all.filter(f => ![' ', '?'].includes(f.index))
-      const scope = index.length ? '仅提交已暂存的内容' : '没有暂存文件，将提交仓库内全部已保存的更改'
-      const list = index.length ? index : all
+      const scope = index.length ? '仅提交已暂存的内容' : '没有暂存文件，将提交已保存的更改（跳过 .bak）'
+      const list = index.length ? index : all.filter(f => !/\.bak$/i.test(f.path))
+      if (!list.length) throw new Error('只有备份文件，没有可提交的更改')
       const preview = list.slice(0, 12).map(f => f.path).join('\n') + (list.length > 12 ? '\n…' : '')
-      if (!confirm('提交并推送到远端？\n' + snapshot.root + '\n' + snapshot.branch +
+      if (!await ask('提交并推送到远端？\n' + snapshot.root + '\n' + snapshot.branch +
         '\n\n' + scope + '（' + list.length + ' 项）\n' + preview + '\n\n推送也会包含当前分支此前未推送的提交。')) return
       value = JSON.stringify({ message: value, snapshot })
     }
@@ -143,7 +147,7 @@ async function run(action: Exclude<GitAction, 'status' | 'history'>, value = '')
             <div v-if="group.items.length" class="caption">{{ group.name }} · {{ group.items.length }}</div>
             <div v-for="f in group.items" :key="f.path" class="row">
               <code>{{ group.undo ? f.index : f.work }}</code>
-              <span class="path" :title="f.path">{{ f.path }}</span>
+              <button class="path" :title="'查看差异 · ' + f.path" @click="diff?.open(project, f.path, group.undo)">{{ f.path }}</button>
               <button :title="group.undo ? '取消暂存' : '暂存磁盘上的文件'" @click="run(group.undo ? 'unstage' : 'stage', f.path)">{{ group.undo ? '−' : '+' }}</button>
             </div>
           </template>
@@ -151,7 +155,8 @@ async function run(action: Exclude<GitAction, 'status' | 'history'>, value = '')
       </fieldset>
     </div>
     </section>
-    <GitGraph v-if="visible" v-model:open="graphOpen" :project="project" :projects="projects" :version="graphVersion" />
+    <GitDiff ref="diff" />
+    <GitGraph @diff="hash => diff?.open(project, '', false, hash)" v-if="visible"  v-model:open="graphOpen" :project="project" :projects="projects" :version="graphVersion" />
     <button class="hide" title="隐藏 Git 面板" @click="emit('hide')">×</button>
   </section>
 </template>
@@ -167,6 +172,7 @@ async function run(action: Exclude<GitAction, 'status' | 'history'>, value = '')
 fieldset,.stack { display:flex; flex-direction:column; gap:5px; min-width:0; padding:0 1px 8px; margin:0; border:none; }
 .row { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
 .branch,.path { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.body button.path { text-align:left; background:transparent }
 .branch,code { color:var(--accent); }
 input,select,.body button { padding:3px 6px; border-radius:4px; font:inherit; color:var(--text-primary); background:var(--bg-active); }
 input,select { width:100%; border:1px solid var(--border-strong); background:var(--bg-primary); }

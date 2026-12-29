@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { GitCommit } from '../types/git'
 import { graphRows } from '../utils/gitGraph'
 
+const emit = defineEmits<{ diff: [hash: string] }>()
 const props = defineProps<{ project: string; projects: { name: string; path: string }[]; version: number }>()
 const open = defineModel<boolean>('open', { required: true })
 const project = computed(() => props.project)
@@ -97,6 +98,7 @@ onUnmounted(() => window.removeEventListener('focus', refresh))
     </div>
     <div v-if="open && detail" class="detail">
       <button title="关闭详情" @click="selected = ''">×</button>
+      <button @click="emit('diff', detail.hash)">查看差异</button>
       <b>{{ detail.subject }}</b>
       <div>{{ detail.author }} · {{ new Date(detail.date).toLocaleString() }}</div>
       <div>{{ detail.refs.map(r => r.name).join(' · ') }}</div>

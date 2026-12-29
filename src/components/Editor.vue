@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import { paperHover } from '../utils/hoverPreview'
+import { useSyncTexStore } from '../stores/synctex'
+import { ask, inform, tip } from '../utils/dialog'
 import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   EditorView,
   keymap,
   lineNumbers,
+  highlightActiveLine,
   highlightActiveLineGutter,
   dropCursor,
   rectangularSelection,
   ViewUpdate
 } from '@codemirror/view'
-import { EditorState, Compartment } from '@codemirror/state'
+import { EditorState, StateEffect, Compartment } from '@codemirror/state'
 import { undo, redo, toggleComment } from '@codemirror/commands'
 import {
   defaultKeymap,
@@ -41,6 +45,7 @@ import { useDocStore } from '../stores/docs'
 import { useConfigStore } from '../stores/config'
 import { latexCompletions } from '../utils/latex-completion'
 
+const syncTex = useSyncTexStore()
 const docStore = useDocStore()
 const configStore = useConfigStore()
 
@@ -74,7 +79,9 @@ const themeCompartment = new Compartment()
 const cursorPositions = new Map<string, { anchor: number; head: number }>()
 // 保存每个标签的滚动位置
 const scrollPositions = new Map<string, { top: number; left: number }>()
+const states = new Map<string, EditorState>()
 let currentTabId: string | null = null
+let restoreScrollFrame = 0
 
 const highlightStyle = HighlightStyle.define([
   { tag: t.comment, color: 'var(--text-tertiary)', fontStyle: 'italic' },
@@ -265,7 +272,9 @@ function getExtensions() {
 
   return [
     lineNoCompartment.of(showLN ? lineNumbers() : []),
+    paperHover,
     highlightActiveLineGutter(),
+    highlightActiveLine(),
     history(),
     foldGutter({ openText: '▾', closedText: '▸' }),
     dropCursor(),
@@ -372,7 +381,7 @@ function getExtensions() {
           const gutter = (event.target as HTMLElement).closest('.cm-foldGutter')
           if (gutter) return false
           const line = view.state.doc.lineAt(pos).number
-          window.dispatchEvent(new CustomEvent('synctex-forward', { detail: { line } }))
+          void syncTex.forward(line)
           return true
         }
         return false
@@ -384,7 +393,7 @@ function getExtensions() {
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
         if (pos == null) return false
         const line = view.state.doc.lineAt(pos).number
-        window.dispatchEvent(new CustomEvent('synctex-forward', { detail: { line } }))
+        void syncTex.forward(line)
         return true
       },
       // Ctrl+滚轮缩放字号
@@ -552,21 +561,18 @@ function createEditor() {
     }
   }
 
-  view = new EditorView({
-    state: EditorState.create({
-      doc,
-      selection,
-      extensions: getExtensions()
-    }),
-    parent: editorRef.value
-  })
+  const cached = tab && states.get(tab.id)
+  const state = cached && cached.doc.toString() === doc.replace(/\r\n?/g, '\n')
+    ? cached.update({ effects: StateEffect.reconfigure.of(getExtensions()) }).state
+    : EditorState.create({ doc, selection, extensions: getExtensions() })
   currentTabId = tab?.id || null
-
-  // IME 事件：组合开始/结束时切换标志
-  const content = editorRef.value.querySelector('.cm-content')
-  if (content) {
-    content.addEventListener('compositionstart', () => { imeComposing = true })
-    content.addEventListener('compositionend', () => { imeComposing = false })
+  imeComposing = false
+  if (view) {
+    view.setState(state)
+  } else {
+    view = new EditorView({ state, parent: editorRef.value })
+    view.contentDOM.addEventListener('compositionstart', () => { imeComposing = true })
+    view.contentDOM.addEventListener('compositionend', () => { imeComposing = false })
   }
 
   // 初始化状态栏光标 + 恢复滚动
@@ -575,9 +581,11 @@ function createEditor() {
     const line = view.state.doc.lineAt(sel.head)
     docStore.cursorLine = line.number
     docStore.cursorCol = sel.head - line.from + 1
-    if (tab && scrollPositions.has(tab.id)) {
-      const sp = scrollPositions.get(tab.id)!
-      requestAnimationFrame(() => {
+    if (tab) {
+      const sp = scrollPositions.get(tab.id) || { top: 0, left: 0 }
+      cancelAnimationFrame(restoreScrollFrame)
+      restoreScrollFrame = requestAnimationFrame(() => {
+        if (currentTabId !== tab.id) return
         view?.scrollDOM.scrollTo({ top: sp.top, left: sp.left })
       })
     }
@@ -585,6 +593,7 @@ function createEditor() {
 }
 
 function destroyEditor() {
+  cancelAnimationFrame(restoreScrollFrame)
   // 销毁前保存光标与滚动
   if (view && currentTabId) {
     const sel = view.state.selection.main
@@ -609,11 +618,13 @@ function setContent(content: string) {
 
 function jumpToLine(line: number) {
   if (!view) return
+  // 跨文件定位优先于新标签页的历史滚动位置。
+  cancelAnimationFrame(restoreScrollFrame)
   const doc = view.state.doc
   const lineInfo = doc.line(Math.min(Math.max(1, line), doc.lines))
   view.dispatch({
     selection: { anchor: lineInfo.from },
-    scrollIntoView: true
+    effects: EditorView.scrollIntoView(lineInfo.from, { y: 'center' })
   })
   view.focus()
 }
@@ -663,7 +674,7 @@ function jumpMatchingEnv() {
     }
   }
   if (!env) {
-    alert('光标处未找到 \\begin / \\end 环境')
+    tip('光标处未找到 \\begin / \\end 环境')
     return
   }
 
@@ -692,7 +703,7 @@ function jumpMatchingEnv() {
         return
       }
     }
-    alert(`未找到匹配的 \\end{${env}}`)
+    tip(`未找到匹配的 \\end{${env}}`)
   } else {
     // 光标在 end 侧：往上找 begin
     let depth = 0
@@ -705,7 +716,7 @@ function jumpMatchingEnv() {
         return
       }
     }
-    alert(`未找到匹配的 \\begin{${env}}`)
+    tip(`未找到匹配的 \\begin{${env}}`)
   }
 }
 
@@ -715,17 +726,20 @@ function escapeRe(s: string): string {
 
 watch(
   () => docStore.activeTabId,
-  async () => {
-    // 保存当前光标位置
-    if (view && currentTabId) {
-      const sel = view.state.selection.main
-      cursorPositions.set(currentTabId, { anchor: sel.anchor, head: sel.head })
+  () => {
+    if (view && currentTabId && docStore.tabs.some(t => t.id === currentTabId)) {
+      states.set(currentTabId, view.state)
+      scrollPositions.set(currentTabId, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft })
     }
-    await nextTick()
-    destroyEditor()
     createEditor()
   }
 )
+
+watch(() => docStore.tabs.map(t => t.id), ids => {
+  for (const cache of [states, cursorPositions, scrollPositions]) {
+    for (const id of cache.keys()) if (!ids.includes(id)) cache.delete(id)
+  }
+})
 
 // 行号设置变化时动态切换
 watch(
@@ -916,9 +930,12 @@ function onInsertText(e: Event) {
   const detail = (e as CustomEvent).detail
   if (!view || !detail?.text) return
   const sel = view.state.selection.main
+  const insert = detail.text
   view.dispatch({
-    changes: { from: sel.from, to: sel.to, insert: detail.text },
-    selection: { anchor: sel.from + detail.text.length }
+    changes: { from: sel.from, to: sel.to, insert },
+    selection: { anchor: sel.from + insert.length },
+    scrollIntoView: true,
+    userEvent: 'input'
   })
   view.focus()
 }
@@ -953,7 +970,7 @@ function onApplyEdit(e: Event) {
   const doc = view.state.doc.toString()
   const idx = doc.indexOf(detail.find)
   if (idx === -1) {
-    alert('未找到要修改的文本，请确认编辑器中包含该内容。')
+    inform('未找到要修改的文本，请确认编辑器中包含该内容。')
     return
   }
   view.dispatch({
@@ -994,11 +1011,11 @@ async function ctxRefreshFromDisk() {
   closeCtxMenu()
   const tab = docStore.activeTab
   if (!tab?.path) {
-    alert('当前文件尚未保存，无法从磁盘刷新')
+    tip('当前文件尚未保存，无法从磁盘刷新')
     return
   }
   if (tab.isDirty) {
-    if (!confirm('当前文件有未保存的修改。\n\n刷新将丢弃编辑器中的修改并覆盖为磁盘内容。继续？')) {
+    if (!await ask('当前文件有未保存的修改。\n\n刷新将丢弃编辑器中的修改并覆盖为磁盘内容。继续？')) {
       return
     }
   }
@@ -1013,7 +1030,7 @@ async function ctxRefreshFromDisk() {
     }))
     window.dispatchEvent(new CustomEvent('refresh-file-tree'))
   } catch (err: any) {
-    alert(`刷新失败：${err.message}`)
+    inform(`刷新失败：${err.message}`)
   }
 }
 
@@ -1021,7 +1038,7 @@ function ctxJumpToPdf() {
   const line = ctxMenuLine
   closeCtxMenu()
   if (line != null) {
-    window.dispatchEvent(new CustomEvent('synctex-forward', { detail: { line } }))
+    void syncTex.forward(line)
   }
 }
 
@@ -1301,9 +1318,7 @@ onUnmounted(() => {
   margin: 4px 10px;
   flex-shrink: 0;
   z-index: 50;
-  background: var(--glass-fill);
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke, rgba(255, 255, 255, 0.1));
   border-radius: 8px;
   box-shadow: var(--shadow-lg);
@@ -1411,9 +1426,7 @@ onUnmounted(() => {
 .editor-ctx-menu {
   position: fixed;
   z-index: 10000;
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
@@ -1422,7 +1435,7 @@ onUnmounted(() => {
   animation: softPop var(--dur-base, 180ms) var(--ease-out, ease);
 }
 [data-theme="light"] .editor-ctx-menu {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 .wctx-item,

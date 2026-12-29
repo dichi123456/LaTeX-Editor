@@ -457,9 +457,7 @@ onUnmounted(() => {
   min-height: min(420px, calc(100vh - 64px));
   display: flex;
   flex-direction: column;
-  background: var(--glass-fill);
-  backdrop-filter: blur(24px) saturate(1.6);
-  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   border-radius: 12px;
   box-shadow: var(--shadow-lg);

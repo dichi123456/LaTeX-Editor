@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tip } from '../utils/dialog'
 import { ref, computed } from 'vue'
 import {
   TEMPLATE_NAV,
@@ -30,13 +31,13 @@ function selectNav(id: string) {
 
 function useTemplate(t: TemplateMeta) {
   if (t.locked) {
-    alert('该模板为精选付费模板，敬请期待 Pro 版本。')
+    tip('该模板为精选付费模板，敬请期待 Pro 版本。')
     return
   }
   emit('use', { template: t })
 }
 
-function close() {
+async function close() {
   emit('close')
 }
 </script>
@@ -118,7 +119,6 @@ function close() {
   inset: 0;
   z-index: 2000;
   background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;

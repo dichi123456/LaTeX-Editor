@@ -1,8 +1,8 @@
 // SyncTeX — 通过官方 synctex CLI 做正向/反向同步
 // TeX Live 2024 生成的是压缩式 synctex，自研解析器不可靠，直接调用官方工具最稳
 import { execFile } from 'child_process'
-import { existsSync } from 'fs'
-import { join, dirname } from 'path'
+import { existsSync, realpathSync } from 'fs'
+import { join, dirname, resolve as resolvePath, basename } from 'path'
 import { getEnginePath } from './texlive'
 
 export interface SyncTexForwardResult {
@@ -49,16 +49,20 @@ function runSynctex(bin: string, args: string[]): Promise<string> {
     execFile(
       bin,
       args,
-      { windowsHide: true, timeout: 8000, maxBuffer: 1024 * 1024 },
+      { encoding: 'buffer', windowsHide: true, timeout: 8000, maxBuffer: 1024 * 1024 },
       (err, stdout, stderr) => {
         // synctex 有时把结果写在 stderr 或返回非零但仍有输出
-        const out = (stdout || '') + (stderr || '')
+        const decode = (buf: Buffer) => {
+          try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) }
+          catch { return new TextDecoder('gbk').decode(buf) }
+        }
+        const out = decode(stdout) + decode(stderr)
         if (out.includes('SyncTeX result begin')) {
           resolve(out)
           return
         }
         if (err) {
-          reject(new Error(stderr || err.message))
+          reject(new Error(decode(stderr) || err.message))
         } else {
           reject(new Error(out || 'synctex 无输出'))
         }
@@ -136,22 +140,24 @@ export async function synctexBackward(
       return { success: false, line: null, file: null, error: 'PDF 文件不存在' }
     }
 
-    // synctex edit -o "page:x:y:file"  （y 从页面顶部算起）
+    const stem = pdfPath.replace(/\.pdf$/i, '')
+    if (!existsSync(stem + '.synctex.gz') && !existsSync(stem + '.synctex')) {
+      return { success: false, line: null, file: null, error: '缺少 SyncTeX 索引，请打开对应的 TeX 主文档并按 F5 重新编译。' }
+    }
     const arg = `${page}:${x.toFixed(2)}:${y.toFixed(2)}:${pdfPath}`
     const out = await runSynctex(bin, ['edit', '-o', arg])
-
-    const lineM = out.match(/Line:(\d+)/)
-    const fileM = out.match(/Input:(.+)$/m)
-
-    if (!lineM) {
-      return { success: false, line: null, file: null, error: 'synctex 未返回行号' }
+    // 一次查询可能返回多处匹配，文件名和行号必须来自同一条记录。
+    for (const block of out.split(/^Input:/m).slice(1)) {
+      const input = block.split(/\r?\n/, 1)[0].trim().replace(/^"|"$/g, '')
+      const line = Number(block.match(/^Line:\s*(\d+)/m)?.[1])
+      if (!input || !(line > 0)) continue
+      const file = resolvePath(dirname(pdfPath), input)
+      if (!existsSync(file)) {
+        return { success: false, file: null, line: null, error: `找不到源码 ${basename(file)}，请在当前目录重新编译主文档。` }
+      }
+      return { success: true, line, file: realpathSync.native(file) }
     }
-
-    return {
-      success: true,
-      line: parseInt(lineM[1], 10),
-      file: fileM ? fileM[1].trim() : null
-    }
+    return { success: false, file: null, line: null, error: '该位置没有对应源码，请单击 PDF 正文。' }
   } catch (err: any) {
     return {
       success: false,

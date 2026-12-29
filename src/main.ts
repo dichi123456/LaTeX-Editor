@@ -1,8 +1,9 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import App from './App.vue'
 import './assets/main.css'
 
-const app = createApp(App)
-app.use(createPinia())
-app.mount('#app')
+async function start() {
+  const root = location.hash === '#pdf' ? await import('./components/PdfWindow.vue') : await import('./App.vue')
+  createApp(root.default).use(createPinia()).mount('#app')
+}
+void start()

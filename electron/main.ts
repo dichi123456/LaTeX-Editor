@@ -1,10 +1,17 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, nativeImage } from 'electron'
+import { parseBibContent } from '../src/utils/bibParser'
+import { labelPreview } from '../src/utils/hoverTarget'
+import { collectPaper, archivePaper, previewImage } from './paper'
+import { registerPreview } from './preview'
+import { safeStorage, app, BrowserWindow, ipcMain, dialog, shell, Notification, Menu, nativeImage } from 'electron'
+import { recoveryStore, type Draft } from './recovery'
+import { existsSync } from 'node:fs'
 import { registerTerminal } from './terminal'
 import { runGit } from './workspace'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import * as path from 'path'
-import { detectTexLive, getEnginePath } from './texlive'
+import { resolveTexRoot } from './tex-root'
+import { detectTexLive } from './texlive'
 import { compileDocument, cancelCompile, isCompiling, cleanAuxFiles, runBibtex } from './compiler'
 import { synctexForward, synctexBackward } from './synctex'
 import { loadConfig, saveConfig } from './config'
@@ -62,6 +69,21 @@ function createWindow(): void {
     }
   })
 
+  rendererReady = false
+  mainWindow.on('close', event => {
+    if (!rendererReady || mainWindow?.webContents.isCrashed()) return
+    event.preventDefault()
+    sendMenu('request-close')
+  })
+  mainWindow.webContents.on('did-start-loading', () => {
+    rendererReady = false
+    history = undefined
+  })
+  mainWindow.webContents.on('render-process-gone', () => {
+    rendererReady = false
+    history = undefined
+  })
+  registerPreview(mainWindow)
   setAgentLoopWindow(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
@@ -69,7 +91,7 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:\/\//i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
@@ -80,24 +102,37 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.moling.tex')
+const pendingFiles = new Set<string>()
+let rendererReady = false
+function queueTexFiles(argv: string[], cwd: string) {
+  for (const arg of argv.slice(1)) {
+    if (arg.startsWith('-') || !/\.tex$/i.test(arg)) continue
+    const file = path.resolve(cwd, arg)
+    if (!require('fs').statSync(file, { throwIfNoEntry: false })?.isFile()) continue
+    if (rendererReady && mainWindow) mainWindow.webContents.send('file-opened', file)
+    else pendingFiles.add(file)
+  }
+}
+ipcMain.on('files-ready', event => {
+  if (event.sender !== mainWindow?.webContents) return
+  rendererReady = true
+  for (const file of pendingFiles) event.sender.send('file-opened', file)
+  pendingFiles.clear()
+})
+const primary = app.requestSingleInstanceLock()
+if (!primary) app.quit()
+else {
+  queueTexFiles(process.argv, process.cwd())
+  app.on('second-instance', (_, argv, cwd) => {
+    queueTexFiles(argv, cwd)
+    if (mainWindow?.isMinimized()) mainWindow.restore()
+    mainWindow?.focus()
+  })
+}
 
-  // 版本升级时清理最近文件等痕迹（不删 localStorage，保留 API Key）
-  try {
-    const fs = require('fs')
-    const versionFile = join(app.getPath('userData'), '.app-version')
-    const current = app.getVersion()
-    let prev = ''
-    try { prev = fs.readFileSync(versionFile, 'utf-8').trim() } catch { /* first run */ }
-    if (prev && prev !== current) {
-      const ud = app.getPath('userData')
-      for (const f of ['recent.json', 'recent-workspaces.json']) {
-        try { fs.unlinkSync(join(ud, f)) } catch { /* ignore */ }
-      }
-    }
-    fs.writeFileSync(versionFile, current, 'utf-8')
-  } catch { /* ignore */ }
+app.whenReady().then(() => {
+  if (!primary) return
+  electronApp.setAppUserModelId('com.moling.tex')
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -182,7 +217,7 @@ function buildMenu(): void {
             dialog.showMessageBox({
               type: 'info',
               title: '关于 墨灵TeX',
-              message: '墨灵TeX v1.0.1',
+              message: `墨灵TeX v${app.getVersion()}`,
               detail:
                 '本地 LaTeX 文档编辑、编译、预览一体化工具。\n依赖本机 TeX Live 2024。\n\n快捷键：\nF5 编译 | Ctrl+S 保存 | Ctrl+O 打开\nCtrl+B 文件树 | Ctrl+J 日志 | F11 专注模式'
             })
@@ -308,22 +343,65 @@ ipcMain.handle('open-folder-dialog', async () => {
   return result.filePaths[0]
 })
 
+ipcMain.handle('tex-root', (_, file: string) => resolveTexRoot(file))
+ipcMain.handle('paper-lookup', async (_, file: string, root: string | null, key: string, cite: boolean) => {
+  const main = await resolveTexRoot(file)
+  const paper = await collectPaper(main, root)
+  for (const { file, size } of paper.entries.values()) {
+    if (size > 12 * 1024 * 1024 || !(cite ? /\.bib$/i : /\.tex$/i).test(file)) continue
+    const { content } = await readTextFile(file)
+    if (cite) {
+      const entry = parseBibContent(content).find(e => e.key === key)
+      if (entry) return { entry }
+    } else {
+      const snippet = labelPreview(content, key)
+      if (snippet) return { snippet }
+    }
+  }
+})
+ipcMain.handle('preview-image', (_, ...args: Parameters<typeof previewImage>) => previewImage(...args))
+ipcMain.handle('submission', async (event, file: string, project: string | null) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return
+  const main = await resolveTexRoot(file)
+  const paper = await collectPaper(main, project)
+  if (paper.warnings.length) {
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: '投稿文件检查', message: '以下内容需要核对，仍要打包吗？',
+      detail: paper.warnings.join('\n').slice(0, 1800), buttons: ['返回检查', '继续打包'], cancelId: 0, defaultId: 0
+    })
+    if (result.response !== 1) return
+  }
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: `导出投稿包（${paper.entries.size} 个文件）`, defaultPath: main.replace(/\.tex$/i, '-submission.zip'),
+    filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+  })
+  if (result.canceled || !result.filePath) return
+  await archivePaper(paper, result.filePath)
+  shell.showItemInFolder(result.filePath)
+  return { path: result.filePath, files: [...paper.entries.keys()] }
+})
 ipcMain.handle('read-file', async (_event, filePath: string) => readTextFile(filePath))
 ipcMain.handle('read-pdf', async (_event, filePath: string) => {
   try {
-    const fs = require('fs')
-    const buf = fs.readFileSync(filePath)
-    console.log('[read-pdf] read', filePath, 'size =', buf.length)
-    // 返回 base64，避免 IPC 传输 ArrayBuffer 的序列化问题
-    return buf.toString('base64')
+    return await require('fs/promises').readFile(filePath)
   } catch (err: any) {
     console.error('[read-pdf] failed:', err?.message)
     return null
   }
 })
-ipcMain.handle('write-file', async (_event, filePath: string, content: string) =>
-  writeTextFile(filePath, content)
-)
+let history: ReturnType<typeof recoveryStore> | undefined
+function snapshots() { return history ??= recoveryStore(app.getPath('userData')) }
+ipcMain.handle('draft-sync', (_, drafts: Draft[]) => snapshots().sync(drafts))
+ipcMain.handle('draft-list', (_, path?: string) => snapshots().list(path))
+ipcMain.handle('draft-read', (_, id: string) => snapshots().read(id))
+ipcMain.handle('draft-dismiss', (_, id: string) => snapshots().dismiss(id))
+ipcMain.handle('write-file', async (_event, filePath: string, content: string) => {
+  if (existsSync(filePath)) {
+    const previous = await readTextFile(filePath)
+    if (previous.content !== content) snapshots().backup(filePath, previous.content)
+  }
+  return writeTextFile(filePath, content)
+})
 ipcMain.handle('write-binary-file', async (_event, filePath: string, base64: string) =>
   writeBinaryFile(filePath, base64)
 )
@@ -364,7 +442,6 @@ ipcMain.handle('load-config', async () => {
   return c
 })
 ipcMain.handle('save-config', async (_event, config) => {
-  console.log('[main] save-config ←', JSON.stringify(config).slice(0, 200))
   const ok = await saveConfig(config)
   console.log('[main] save-config result:', ok)
   return ok
@@ -412,11 +489,11 @@ ipcMain.handle('export-pdf-dialog', async (_event, srcPath: string) => {
 })
 
 ipcMain.handle('open-external', async (_event, url: string) => {
-  await shell.openExternal(url)
+  if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
 })
 
 ipcMain.handle('open-pdf-external', async (_event, pdfPath: string) => {
-  await shell.openPath(pdfPath)
+  if (/\.pdf$/i.test(pdfPath)) await shell.openPath(pdfPath)
 })
 
 // 在系统文件资源管理器中打开文件/文件夹
@@ -466,36 +543,12 @@ ipcMain.handle('set-title', async (_event, title: string) => {
 // 检查更新（GitHub API）
 ipcMain.handle('check-update', async () => {
   const current = app.getVersion()
-  const https = require('https')
-  const fetchRelease = (secure: boolean) => new Promise<any>((resolve, reject) => {
-    const req = https.get(
-      'https://api.github.com/repos/dichi123456/LaTeX-Editor/releases/latest',
-      {
-        headers: {
-          'User-Agent': 'MoLingTeX-Updater',
-          'Accept': 'application/vnd.github+json'
-        },
-        rejectUnauthorized: secure
-      },
-      (res: any) => {
-        let body = ''
-        res.on('data', (chunk: string) => { body += chunk })
-        res.on('end', () => {
-          try { resolve(JSON.parse(body)) } catch { reject(new Error('解析响应失败')) }
-        })
-      }
-    )
-    req.on('error', reject)
-    req.setTimeout(10000, () => { req.destroy(); reject(new Error('请求超时')) })
-  })
   try {
-    let data: any
-    try {
-      data = await fetchRelease(true)
-    } catch {
-      // 系统证书异常时降级重试
-      data = await fetchRelease(false)
-    }
+    const res = await fetch('https://api.github.com/repos/lyzcmdxz/LaTeX-Editor/releases/latest', {
+      signal: AbortSignal.timeout(10000), redirect: 'error'
+    })
+    if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`)
+    const data = await res.json() as { tag_name: string }
     const latest = String(data.tag_name || '').replace(/^v/, '')
     // 语义化版本比较，避免 1.0.10 < 1.0.5 误判
     const parseVer = (v: string) => v.split('.').map((n) => parseInt(n, 10) || 0)
@@ -508,95 +561,19 @@ ipcMain.handle('check-update', async () => {
       if (a > b) { hasUpdate = true; break }
       if (a < b) { hasUpdate = false; break }
     }
-    // 找 exe 安装包下载地址
-    const assets = Array.isArray(data.assets) ? data.assets : []
-    const exeAsset = assets.find((a: any) => /\.exe$/i.test(a.name || ''))
-    return {
-      success: true,
-      current,
-      latest,
-      hasUpdate,
-      url: data.html_url || 'https://github.com/dichi123456/LaTeX-Editor/releases/latest',
-      downloadUrl: exeAsset?.browser_download_url || null,
-      body: String(data.body || '').slice(0, 500)
-    }
+    if (!latest) throw new Error('缺少版本号')
+    return { success: true, current, latest, hasUpdate, url: 'https://github.com/lyzcmdxz/LaTeX-Editor/releases/latest' }
   } catch (err: any) {
     return { success: false, error: err?.message || '网络请求失败', current }
   }
 })
 
-// 下载更新包并启动安装
-let downloading = false
-ipcMain.handle('download-update', async (_event, downloadUrl: string) => {
-  if (downloading) return { success: false, error: '正在下载中，请稍候' }
-  if (!downloadUrl || !downloadUrl.startsWith('https://')) {
-    return { success: false, error: '无效的下载地址' }
+ipcMain.handle('protect-key', (_, key: string, decrypt: boolean) => {
+  if (!safeStorage.isEncryptionAvailable() ||
+      (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+    throw new Error('系统安全存储不可用')
   }
-  downloading = true
-  const fs = require('fs')
-  const os = require('os')
-  const path = require('path')
-  const { spawn } = require('child_process')
-  const tmpDir = os.tmpdir()
-  const fileName = path.basename(downloadUrl) || 'MoLingTeX-Setup.exe'
-  const savePath = path.join(tmpDir, fileName)
-
-  try {
-    const https = require('https')
-    await new Promise<void>((resolve, reject) => {
-      const file = fs.createWriteStream(savePath)
-      const req = https.get(
-        downloadUrl,
-        { rejectUnauthorized: false, headers: { 'User-Agent': 'MoLingTeX-Updater' } },
-        (res: any) => {
-          // GitHub 可能 302 重定向到 objects.githubusercontent.com
-          if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-            file.close()
-            try { fs.unlinkSync(savePath) } catch { /* ignore */ }
-            https.get(
-              res.headers.location,
-              { rejectUnauthorized: false },
-              (res2: any) => {
-                if (res2.statusCode !== 200) {
-                  reject(new Error(`下载失败 HTTP ${res2.statusCode}`))
-                  return
-                }
-                const file2 = fs.createWriteStream(savePath)
-                res2.pipe(file2)
-                file2.on('finish', () => { file2.close(); resolve() })
-                file2.on('error', reject)
-              }
-            ).on('error', reject)
-            return
-          }
-          if (res.statusCode !== 200) {
-            reject(new Error(`下载失败 HTTP ${res.statusCode}`))
-            return
-          }
-          res.pipe(file)
-          file.on('finish', () => { file.close(); resolve() })
-          file.on('error', reject)
-        }
-      )
-      req.on('error', reject)
-      req.setTimeout(120000, () => { req.destroy(); reject(new Error('下载超时')) })
-    })
-
-    // 下载完成，启动安装器并退出当前应用
-    const child = spawn(savePath, [], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: false
-    })
-    child.unref()
-    setTimeout(() => { app.quit() }, 500)
-    return { success: true, path: savePath }
-  } catch (err: any) {
-    try { fs.unlinkSync(savePath) } catch { /* ignore */ }
-    return { success: false, error: err?.message || '下载失败' }
-  } finally {
-    downloading = false
-  }
+  return decrypt ? safeStorage.decryptString(Buffer.from(key, 'base64')) : safeStorage.encryptString(key).toString('base64')
 })
 
 // 关于墨灵TeX
@@ -606,7 +583,7 @@ ipcMain.handle('show-about', async () => {
     type: 'info',
     title: '关于 墨灵TeX',
     message: `墨灵TeX v${app.getVersion()}`,
-    detail: '本地 LaTeX 编辑器 — 编辑·编译·预览·AI 助手\n\n开源协议：MIT\n仓库：github.com/dichi123456/LaTeX-Editor\n\n依赖本机 TeX Live，数据不出本机。'
+    detail: '本地 LaTeX 编辑器 — 编辑·编译·预览·AI 助手\n\n开源协议：MIT\n仓库：github.com/lyzcmdxz/LaTeX-Editor\n\n编译使用本机 TeX Live。AI 对话和附件发送至所配置的服务。'
   })
 })
 
@@ -616,7 +593,11 @@ ipcMain.handle('window-maximize', () => {
   if (mainWindow?.isMaximized()) mainWindow.unmaximize()
   else mainWindow?.maximize()
 })
-ipcMain.handle('window-close', () => { mainWindow?.close() })
+ipcMain.handle('window-close', event => {
+  if (event.sender !== mainWindow?.webContents) return
+  rendererReady = false
+  mainWindow.close()
+})
 ipcMain.handle('window-is-maximized', () => mainWindow?.isMaximized() ?? false)
 ipcMain.handle('window-toggle-maximize', () => {
   if (mainWindow?.isMaximized()) mainWindow.unmaximize()
@@ -663,7 +644,6 @@ let aiAbortController: AbortController | null = null
 ipcMain.handle('ai-cancel', () => {
   if (aiAbortController) {
     aiAbortController.abort()
-    aiAbortController = null
     mainWindow?.webContents.send('ai-stream', { type: 'cancelled' })
     return true
   }
@@ -689,20 +669,17 @@ ipcMain.handle('ai-chat', async (_event, options: {
     temperature = 0.2,
     reasoningEffort,
     workspaceRoot, texlivePath: tlPath,
-    enableTools = true, permissionMode = 'full',
+    enableTools = true, permissionMode = 'ask',
     maxSteps
   } = options
 
-  if (workspaceRoot) setWorkspace(workspaceRoot)
-  // Always keep AI tools' TeX Live path in sync (options → saved config)
-  const cfgForAi = await loadConfig()
-  const effectiveTl = tlPath || cfgForAi.texlivePath || null
-  if (effectiveTl) setTexlivePath(effectiveTl)
-
+  if (aiAbortController) return { success: false, error: '请等待上一轮任务结束' }
   aiAbortController = new AbortController()
-  const signal = aiAbortController.signal
-
   try {
+    setWorkspace(workspaceRoot || null)
+    const cfgForAi = await loadConfig()
+    setTexlivePath(tlPath || cfgForAi.texlivePath || null)
+    const signal = aiAbortController.signal
     const result = await runAgentLoop({
       apiKey,
       apiBase,
@@ -723,6 +700,7 @@ ipcMain.handle('ai-chat', async (_event, options: {
     })
     return result
   } finally {
+    setWorkspace(null)
     aiAbortController = null
   }
 })

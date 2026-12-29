@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../utils/dialog'
 import { ref } from 'vue'
 import { useDocStore } from '../stores/docs'
 
@@ -10,22 +11,22 @@ function activate(id: string) {
   docStore.activeTabId = id
 }
 
-function close(e: MouseEvent, id: string) {
+async function close(e: MouseEvent, id: string) {
   e.stopPropagation()
   const tab = docStore.tabs.find((t) => t.id === id)
   if (tab?.isDirty) {
-    if (!confirm(`「${tab.name}」有未保存的更改，确定关闭？`)) return
+    if (!await ask(`「${tab.name}」有未保存的更改，确定关闭？`)) return
   }
   docStore.closeTab(id)
 }
 
 // 中键关闭标签
-function onMouseDown(e: MouseEvent, id: string) {
+async function onMouseDown(e: MouseEvent, id: string) {
   if (e.button === 1) {
     e.preventDefault()
     const tab = docStore.tabs.find((t) => t.id === id)
     if (tab?.isDirty) {
-      if (!confirm(`「${tab.name}」有未保存的更改，确定关闭？`)) return
+      if (!await ask(`「${tab.name}」有未保存的更改，确定关闭？`)) return
     }
     docStore.closeTab(id)
   }

@@ -406,8 +406,7 @@ onUnmounted(() => {
 .log-ctx-menu {
   position: fixed;
   z-index: 10000;
-  background: var(--glass-fill);
-  backdrop-filter: blur(16px) saturate(1.4);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
@@ -415,7 +414,7 @@ onUnmounted(() => {
   padding: 4px 0;
 }
 [data-theme="light"] .log-ctx-menu {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.08);
 }
 .log-ctx-menu .ctx-item {

@@ -12,8 +12,6 @@ export interface TexLiveDetection {
 }
 
 const COMMON_PATHS = [
-  'D:\\A_Professional_Program\\texlive\\2024\\bin\\windows',
-  'D:\\A_Professional_Program\\texlive\\2023\\bin\\windows',
   'C:\\texlive\\2025\\bin\\windows',
   'C:\\texlive\\2025\\bin\\win32',
   'C:\\texlive\\2024\\bin\\windows',

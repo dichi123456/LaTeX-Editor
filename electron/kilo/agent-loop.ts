@@ -8,6 +8,7 @@
  * Not a simplified imitation: same exit conditions, same last-step policy, same doom-loop
  * fingerprint rule, tools from one assistant turn run in parallel then one follow-up request.
  */
+import { resolveToolPath } from './tools'
 import { dialog, BrowserWindow } from 'electron'
 import { MAX_STEPS_PROMPT, DOOM_LOOP_THRESHOLD } from './max-steps'
 import { TOOLS, executeTool, type ToolCall, type ToolResult } from '../tools'
@@ -34,8 +35,11 @@ function compactMessages(msgs: any[]): any[] {
   const system = msgs[0]
   const rest = msgs.slice(1)
   if (rest.length <= 4) return msgs
-  const older = rest.slice(0, rest.length - 4)
-  const newer = rest.slice(-4)
+  let start = rest.length - 4
+  while (start > 0 && rest[start].role === 'tool') start--
+  if (!start) return msgs
+  const older = rest.slice(0, start)
+  const newer = rest.slice(start)
   const summary = {
     role: 'user',
     content: `【上下文摘要】此前对话已压缩。共 ${older.length} 条历史消息已省略。如有需要可重新 read_file 获取文件当前状态。`
@@ -44,7 +48,7 @@ function compactMessages(msgs: any[]): any[] {
 }
 
 function approxChars(msgs: any[]): number {
-  return msgs.reduce((sum, m) => sum + (typeof m.content === 'string' ? m.content.length : 0), 0)
+  return msgs.reduce((sum, m) => sum + (typeof m.content === 'string' ? m.content.length : Array.isArray(m.content) ? m.content.reduce((n: number, part: any) => n + (part.text?.length || 0), 0) : 0), 0)
 }
 
 async function askDoomLoop(mainWindow: BrowserWindow | null, toolName: string): Promise<boolean> {
@@ -97,7 +101,7 @@ export interface AgentLoopResult {
  * Exit (Kilo prompt.ts):
  *   lastAssistant.finish && finish !== 'tool-calls' && !hasRealToolCalls → done
  * Last step (Kilo runner/llm.ts):
- *   inject MAX_STEPS_PROMPT as user message; tools omitted / tool_choice none
+ *   inject MAX_STEPS_PROMPT as user message; tools and tool_choice omitted
  * Doom loop (Kilo processor.ts):
  *   last DOOM_LOOP_THRESHOLD tool fingerprints identical → block or ask
  * Parallel tools (Kilo FiberSet):
@@ -113,7 +117,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
     temperature = 0.2,
     reasoningEffort,
     enableTools = true,
-    permissionMode = 'full',
+    permissionMode = 'ask',
     maxSteps: maxStepsRaw,
     signal,
     send,
@@ -169,8 +173,6 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
       body.tools = TOOLS
       // Kilo: toolChoice undefined (auto) unless last step / structured
       body.tool_choice = 'auto'
-    } else {
-      body.tool_choice = 'none'
     }
 
     let resp: Response
@@ -378,12 +380,15 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
         })
 
         const isWrite = tc.function.name === 'write' || tc.function.name === 'edit' || tc.function.name === 'write_file' || tc.function.name === 'replace_text'
-        if (isWrite && permissionMode === 'ask' && mainWindowRef) {
+        const compiling = tc.function.name === 'compile_document'
+        if ((isWrite || compiling) && permissionMode !== 'full') {
+          if (!mainWindowRef) return { toolCallId: tc.id, name: tc.function.name, result: '无法请求授权', success: false }
           let detail = ''
           try {
             const args = JSON.parse(tc.function.arguments || '{}')
             const filePath = args.filePath || args.path || '(未知)'
-            if (tc.function.name === 'edit' || tc.function.name === 'replace_text') {
+            if (compiling) detail = '编译可能执行文档中的 TeX 指令，请确认来源可信。\n' + filePath
+            else if (tc.function.name === 'edit' || tc.function.name === 'replace_text') {
               detail = `将修改文件：\n${filePath}\n\n查找：\n${String(args.oldString ?? args.find ?? '').slice(0, 240)}\n\n替换为：\n${String(args.newString ?? args.replace ?? '').slice(0, 240)}`
             } else {
               detail = `将写入文件：\n${filePath}\n\n内容长度：${String(args.content || '').length} 字符`
@@ -392,23 +397,23 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
             detail = String(tc.function.arguments || '').slice(0, 300)
           }
 
-          let choice = 0
+          let choice = 1
           try {
             choice = dialog.showMessageBoxSync(mainWindowRef, {
               type: 'question',
               buttons: ['允许', '拒绝'],
               defaultId: 0,
               cancelId: 1,
-              title: '墨灵请求写入',
-              message: tc.function.name === 'edit' || tc.function.name === 'replace_text' ? '允许替换文件内容？' : '允许写入文件？',
+              title: '墨灵请求授权',
+              message: compiling ? '允许编译文档？' : tc.function.name === 'edit' || tc.function.name === 'replace_text' ? '允许替换文件内容？' : '允许写入文件？',
               detail
             })
           } catch {
-            choice = 0
+            choice = 1
           }
 
           if (choice === 1) {
-            const msg = '用户拒绝了此次写入操作。'
+            const msg = '未授权此次操作。'
             send({
               type: 'tool_result',
               toolName: tc.function.name,
@@ -431,7 +436,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
           try {
             const args = JSON.parse(tc.function.arguments || '{}')
             const p = args.filePath || args.path
-            if (p) onFileChanged?.(p)
+            if (p) onFileChanged?.(resolveToolPath(p))
           } catch {
             /* ignore */
           }

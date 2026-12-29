@@ -455,9 +455,7 @@ input[type="checkbox"] {
   padding: 4px 10px;
   gap: 6px 8px;
   border-radius: 8px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(16px) saturate(1.5);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  background: var(--bg-secondary);
   border: 1px solid var(--glass-stroke);
   box-shadow: var(--glass-shadow);
   flex-shrink: 0;
@@ -564,3 +562,31 @@ input[type="checkbox"] {
 .text-success { color: var(--success); }
 .text-warning { color: var(--warning); }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.app-dialog {
+  margin: auto; padding: 22px; width: min(420px, 92vw);
+  color: var(--text-primary); background: var(--bg-secondary);
+  border: 1px solid var(--border-strong); border-radius: 12px;
+  box-shadow: 0 16px 60px #0003; text-align: right;
+}
+.app-dialog::backdrop { background: #080c165c; }
+.app-dialog p {
+  white-space: pre-wrap; text-align: left; overflow-wrap: anywhere;
+  max-height: 60vh; overflow: auto; line-height: 1.65; margin-bottom: 18px;
+}
+.app-dialog button {
+  padding: 6px 20px; margin-left: 8px; border-radius: 5px;
+  background: var(--bg-primary); color: inherit; border: 1px solid var(--border);
+}
+.app-dialog button:last-child { background: var(--accent); color: #fff; }
+
+.app-dialog label {
+  float: left; display: flex; align-items: center; gap: 6px;
+  min-height: 32px; font-size: 12px; color: var(--text-secondary); cursor: pointer;
+}
+.app-dialog input { accent-color: var(--accent); }
+
+.paper-hover { padding:10px 14px; font:13px/1.6 system-ui,sans-serif; color:var(--text-primary); background:var(--bg-primary); max-width:min(460px,70vw); max-height: min(300px,55vh); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text }
+.paper-hover img,.paper-hover canvas { display:block; max-width:min(360px,65vw); max-height:210px; margin:auto; object-fit:contain; background:white }
+.paper-hover small { display:block; margin-top:6px; color:var(--text-secondary); font-size:12px }
+.paper-hover .katex-display { margin:4px 0 }

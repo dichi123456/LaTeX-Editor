@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { inform } from '../utils/dialog'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useDocStore } from '../stores/docs'
 
@@ -65,7 +66,7 @@ async function onOpenTexLiveGuide() {
       // 未找到 PDF 时已打开官方页，可给轻提示
     }
   } catch (err: any) {
-    alert(`无法打开安装说明：${err.message}`)
+    inform(`无法打开安装说明：${err.message}`)
   }
 }
 
@@ -206,7 +207,7 @@ function shortPath(path: string): string {
                 <div class="tip-title">SyncTeX 同步</div>
                 <div class="tip-desc">
                   编辑器 <kbd>双击</kbd> 或 <kbd>Ctrl+Click</kbd> → 跳转 PDF<br />
-                  PDF <kbd>双击</kbd> 或 <kbd>Ctrl+Click</kbd> → 跳转源码
+                  PDF <kbd>单击</kbd> → 跳转源码，双击选词
                 </div>
               </div>
             </div>
@@ -295,24 +296,22 @@ function shortPath(path: string): string {
   padding: 12px 14px;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: var(--radius);
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   cursor: pointer;
   text-align: left;
   transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 .tpl-entry:hover {
   border-color: var(--accent);
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   box-shadow: 0 2px 16px rgba(0, 0, 0, 0.08);
 }
 [data-theme="light"] .tpl-entry {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 [data-theme="light"] .tpl-entry:hover {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
 }
 .tpl-entry-icon {
   font-size: 22px;
@@ -551,9 +550,7 @@ function shortPath(path: string): string {
 .welcome-ctx {
   position: fixed;
   z-index: 10000;
-  background: var(--glass-fill);
-  backdrop-filter: blur(20px) saturate(1.6);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
@@ -562,7 +559,7 @@ function shortPath(path: string): string {
   animation: softPop var(--dur-base, 180ms) var(--ease-out, ease);
 }
 [data-theme="light"] .welcome-ctx {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 .wctx-item {

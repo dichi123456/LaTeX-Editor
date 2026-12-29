@@ -1,3 +1,4 @@
+import type { PreviewSignal } from '../src/types/preview'
 import { ipcRenderer, contextBridge, clipboard } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { DirEntry } from './file'
@@ -6,6 +7,20 @@ import type { AppConfig } from './config'
 
 // 自定义 API
 const api = {
+  paperLookup: (file: string, root: string | null, key: string, cite: boolean) => ipcRenderer.invoke('paper-lookup', file, root, key, cite),
+  previewImage: (...args: [string, string | null, string | null, string, string]) => ipcRenderer.invoke('preview-image', ...args),
+  submission: (file: string, root: string | null) => ipcRenderer.invoke('submission', file, root),
+  detachPdf: (path: string, page: number) => ipcRenderer.invoke('detach-pdf', path, page),
+  pdfRelay: (signal: PreviewSignal) => ipcRenderer.send('pdf-relay', signal),
+  onPdfSignal: (cb: (msg: PreviewSignal) => void) => {
+    const handler = (_: unknown, msg: PreviewSignal) => cb(msg)
+    ipcRenderer.on('pdf-signal', handler)
+    return () => ipcRenderer.off('pdf-signal', handler)
+  },
+  syncDrafts: (drafts: unknown[]) => ipcRenderer.invoke('draft-sync', drafts),
+  historyList: (path?: string) => ipcRenderer.invoke('draft-list', path),
+  historyRead: (id: string) => ipcRenderer.invoke('draft-read', id),
+  historyDismiss: (id: string) => ipcRenderer.invoke('draft-dismiss', id),
   git: (cwd: string, action: string, value?: string) => ipcRenderer.invoke('workspace-git', cwd, action, value),
   terminal: {
     copy: (text: string) => clipboard.writeText(text),
@@ -24,9 +39,10 @@ const api = {
   // 文件
   openFile: (): Promise<string | null> => ipcRenderer.invoke('open-file-dialog'),
   openFolder: (): Promise<string | null> => ipcRenderer.invoke('open-folder-dialog'),
+  texRoot: (file: string): Promise<string> => ipcRenderer.invoke('tex-root', file),
   readFile: (filePath: string): Promise<{ content: string; encoding: string }> =>
     ipcRenderer.invoke('read-file', filePath),
-  readPdf: (filePath: string): Promise<string | null> =>
+  readPdf: (filePath: string): Promise<Uint8Array | null> =>
     ipcRenderer.invoke('read-pdf', filePath),
   writeFile: (filePath: string, content: string): Promise<boolean> =>
     ipcRenderer.invoke('write-file', filePath, content),
@@ -108,10 +124,9 @@ const api = {
   showNotification: (title: string, body: string): Promise<void> =>
     ipcRenderer.invoke('show-notification', title, body),
   setTitle: (title: string): Promise<void> => ipcRenderer.invoke('set-title', title),
-  checkUpdate: (): Promise<{ success: boolean; current: string; latest?: string; hasUpdate?: boolean; url?: string; downloadUrl?: string | null; error?: string }> =>
+  checkUpdate: (): Promise<{ success: boolean; current: string; latest?: string; hasUpdate?: boolean; url?: string; error?: string }> =>
     ipcRenderer.invoke('check-update'),
-  downloadUpdate: (url: string): Promise<{ success: boolean; path?: string; error?: string }> =>
-    ipcRenderer.invoke('download-update', url),
+  protectKey: (key: string, decrypt: boolean): Promise<string> => ipcRenderer.invoke('protect-key', key, decrypt),
   showAbout: (): Promise<void> => ipcRenderer.invoke('show-about'),
   notifyCompileDone: (success: boolean): Promise<void> =>
     ipcRenderer.invoke('notify-compile-done', success),
@@ -161,6 +176,7 @@ const api = {
   onFileOpened: (cb: (filePath: string) => void): (() => void) => {
     const handler = (_e: unknown, filePath: string): void => cb(filePath)
     ipcRenderer.on('file-opened', handler)
+    ipcRenderer.send('files-ready')
     return () => ipcRenderer.removeListener('file-opened', handler)
   },
   onMenuAction: (cb: (action: string) => void): (() => void) => {

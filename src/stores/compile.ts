@@ -1,3 +1,4 @@
+import { useConfigStore } from './config'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Ref } from 'vue'
@@ -9,7 +10,7 @@ export interface CompileIssue {
   file: string | null
 }
 
-export type CompileMode = 'quick' | 'full' | 'clean'
+export type CompileMode = 'quick' | 'full' | 'clean' | 'auto'
 export const DEFAULT_COMPILE_MODE: CompileMode = 'full'
 
 export interface PdfTab {
@@ -47,7 +48,6 @@ export const useCompileStore = defineStore('compile', () => {
     // Detection can fail when TeX Live is only on a non-standard drive/path.
     // Prefer a previously saved config path over declaring "not found".
     try {
-      const { useConfigStore } = await import('./config')
       const cfgPath = useConfigStore().config?.texlivePath
       if (cfgPath) {
         texLiveFound.value = true
@@ -88,7 +88,7 @@ export const useCompileStore = defineStore('compile', () => {
         texlivePath: texLivePath.value,
         draft
       })
-      liveLog.value += compileResult.log + '\n'
+      appendLiveLog(compileResult.log + '\n')
       return compileResult.success as boolean
     }
 
@@ -96,11 +96,14 @@ export const useCompileStore = defineStore('compile', () => {
     const runFullPipeline = async (prefix: string) => {
       if (!(await enginePass(`${prefix} 1/4 · tex（生成 .aux）`))) return false
 
-      compileProgress.value = `${prefix} 2/4 · bibtex…`
-      liveLog.value += `===== ${prefix} 2/4 · bibtex（参考文献） =====\n`
+      compileProgress.value = `${prefix} 2/4 · BibTeX / Biber…`
+      liveLog.value += `===== ${prefix} 2/4 · BibTeX / Biber（参考文献） =====\n`
       const bibtexResult = await window.electronAPI.runBibtex(filePath, texLivePath.value)
-      liveLog.value += (bibtexResult.log || '') + '\n'
-      // bibtex 失败不阻断（可能没有参考文献）
+      appendLiveLog((bibtexResult.log || '') + '\n')
+      if (!bibtexResult.success) {
+        compileResult.success = false
+        return false
+      }
 
       if (!(await enginePass(`${prefix} 3/4 · tex（合并引用）`))) return false
       if (!(await enginePass(`${prefix} 4/4 · tex（交叉引用 / 目录）`))) return false
@@ -118,7 +121,10 @@ export const useCompileStore = defineStore('compile', () => {
         } else {
           liveLog.value += '[清理] 无辅助文件需要删除\n\n'
         }
-        await runFullPipeline('从头编译')
+        if (engine === 'latexmk') await enginePass('从头编译 · latexmk')
+        else await runFullPipeline('从头编译')
+      } else if (engine === 'latexmk' || mode === 'auto') {
+        await enginePass('增量编译 · ' + engine)
       } else if (mode === 'full') {
         // 完整编译：tex → bibtex → tex → tex
         await runFullPipeline('完整编译')
@@ -146,6 +152,7 @@ export const useCompileStore = defineStore('compile', () => {
       }
       await window.electronAPI.notifyCompileDone(compileResult.success)
       if (compileResult.success && compileResult.pdfPath) {
+        openPdfTab(compileResult.pdfPath)
         pdfReloadToken.value++
       }
       // 编译会生成/更新 PDF 与辅助文件：始终刷新文件树
@@ -170,6 +177,7 @@ export const useCompileStore = defineStore('compile', () => {
 
   function appendLiveLog(text: string): void {
     liveLog.value += text
+    if (liveLog.value.length > 800_000) liveLog.value = '[前段日志已折叠，可打开 .log 查看]\n' + liveLog.value.slice(-600_000)
   }
 
   async function cleanAux(mainPath: string): Promise<string[]> {

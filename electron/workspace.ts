@@ -24,13 +24,16 @@ async function findGit() {
 
 async function git(cwd: string, ...args: string[]) {
   try {
-    const result = await exec(await findGit(), ['--literal-pathspecs', ...args], {
+    // 仅内部固定的自动暂存命令使用排除模式，用户选中的路径始终按字面值处理。
+    const argv = args[0] === 'add' && args[1] === '-A' ? args : ['--literal-pathspecs', ...args]
+    const result = await exec(await findGit(), argv, {
       cwd, windowsHide: true, timeout: 180000, maxBuffer: 16 * 1024 * 1024,
       env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' }
     })
     return result.stdout
   } catch (error) {
     const e = error as Error & { code?: string; stderr?: string; stdout?: string; killed?: boolean }
+    if (args.includes('--no-index') && Number(e.code) === 1 && e.stdout) return e.stdout
     if (e.code === 'ENOENT') throw new Error('未找到 Git，请安装 Git for Windows 并重启编辑器')
     if (e.killed) throw new Error('Git 操作超时，请检查网络或登录状态')
     throw new Error((e.stderr || e.stdout || e.message).trim().replace(/(https?:\/\/)[^/\s]+@/gi, '$1***@'))
@@ -62,6 +65,19 @@ export async function runGit(cwd: string, action: GitAction, value = ''): Promis
   }
 
   switch (action) {
+    case 'diff': {
+      const { file, staged, commit } = JSON.parse(value)
+      const flags = ['--no-color', '--no-ext-diff', '--no-textconv', '--unified=4']
+      if (commit) {
+        if (!/^[a-f0-9]{40,64}$/i.test(commit)) throw new Error('无效的提交')
+        return { patch: await git(root, 'show', '--format=', '--first-parent', ...flags, commit, '--') }
+      }
+      const status = (await runGit(root, 'status')).files?.find(f => f.path === file)
+      if (!status || isAbsolute(file) || file.split(/[\\/]/).includes('..')) throw new Error('文件状态已变更，请刷新')
+      const args = status.index === '?' ? ['--no-index', '--', '/dev/null', file]
+        : [...(staged ? ['--cached'] : []), '--', file]
+      return { patch: await git(root, 'diff', ...flags, ...args) }
+    }
     case 'history': {
       const [scope, size] = value.split(':')
       const limit = Math.min(1000, Math.max(1, parseInt(size, 10) || 100))
@@ -110,8 +126,11 @@ export async function runGit(cwd: string, action: GitAction, value = ''): Promis
       if (files.some(f => ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(f.index + f.work))) {
         throw new Error('请先解决合并冲突，再提交并推送')
       }
+      if (files.some(f => /\.bak$/i.test(f.path) && ![' ', '?', 'D'].includes(f.index))) {
+        throw new Error('已暂存备份文件，请取消暂存后再提交并推送')
+      }
       if (!files.some(f => f.index !== ' ' && f.index !== '?')) {
-        await git(root, 'add', '-A', '--', '.')
+        await git(root, 'add', '-A', '--', '.', ':(exclude,icase)*.bak')
       }
       await runGit(root, 'commit', message)
       try {

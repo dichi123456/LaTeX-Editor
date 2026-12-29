@@ -1,13 +1,13 @@
 {
   "name": "latex-editor",
-  "version": "2.1.3",
+  "version": "2.2.1",
   "description": "本地 LaTeX 编辑器 — Windows 桌面应用（编辑·编译·预览）",
   "main": "./out/main/main.js",
   "author": "墨灵TeX",
   "license": "MIT",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "node scripts/gen-cumcm-assets.mjs && electron-vite build",
+    "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json --composite false",
@@ -18,6 +18,10 @@
     "build:win:release": "electron-vite build && electron-builder --win nsis zip --config.win.signAndEditExecutable=false"
   },
   "dependencies": {
+    "fflate": "0.8.2",
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
     "@codemirror/autocomplete": "^6.18.4",
     "@codemirror/commands": "^6.7.1",
     "@codemirror/lang-markdown": "^6.3.2",
@@ -25,31 +29,37 @@
     "@codemirror/search": "^6.5.8",
     "@codemirror/state": "^6.5.1",
     "@codemirror/view": "^6.36.2",
+    "@electron-toolkit/preload": "^3.0.2",
+    "@electron-toolkit/utils": "^3.0.0",
     "@lezer/highlight": "^1.2.1",
+    "@types/node": "^22.10.5",
+    "@vitejs/plugin-vue": "^5.2.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.1",
-    "electron-updater": "^6.8.9",
-    "node-pty": "^1.1.0",
-    "pdfjs-dist": "^4.10.38",
-    "pinia": "^2.3.0",
-    "vue": "^3.5.13"
-  },
-  "devDependencies": {
-    "@electron-toolkit/preload": "^3.0.2",
-    "@electron-toolkit/utils": "^3.0.0",
-    "@types/node": "^22.10.5",
-    "@vitejs/plugin-vue": "^5.2.1",
     "electron": "^33.3.1",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
+    "katex": "0.16.25",
+    "pdfjs-dist": "^4.10.38",
+    "pinia": "^2.3.0",
     "typescript": "^5.7.3",
     "vite": "^5.4.11",
+    "vue": "^3.5.13",
     "vue-tsc": "^2.2.0"
   },
   "build": {
     "npmRebuild": false,
-    "asarUnpack": ["node_modules/node-pty/**"],
+    "fileAssociations": [
+      {
+        "ext": "tex",
+        "name": "LaTeX Source",
+        "role": "Editor"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
     "appId": "com.moling.tex",
     "productName": "墨灵TeX",
     "directories": {
@@ -65,7 +75,9 @@
     ],
     "files": [
       "out/**/*",
-      "resources/**/*"
+      "resources/icon.png",
+      "!node_modules/node-pty/prebuilds/!(*win32-x64)/**",
+      "!node_modules/node-pty/{deps,src,test,typings,third_party}/**"
     ],
     "extraResources": [
       {
@@ -103,6 +115,11 @@
       ],
       "language": "2052",
       "unicode": true
-    }
+    },
+    "electronLanguages": [
+      "zh-CN",
+      "zh-TW",
+      "en-US"
+    ]
   }
 }

@@ -1,4 +1,4 @@
-export type GitAction = 'status' | 'history' | 'init' | 'clone' | 'stage' | 'commitPush' | 'unstage' | 'commit' | 'fetch' | 'push'
+export type GitAction = 'diff' | 'status' | 'history' | 'init' | 'clone' | 'stage' | 'commitPush' | 'unstage' | 'commit' | 'fetch' | 'push'
 export interface GitCommit {
   hash: string
   parents: string[]
@@ -10,6 +10,7 @@ export interface GitCommit {
 }
 
 export interface GitResult {
+  patch?: string
   history?: GitCommit[]
   more?: boolean
   root?: string

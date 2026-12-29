@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask, inform } from '../utils/dialog'
 import { themeIds, themeMode, themeNames } from '../themes'
 import { ref, watch } from 'vue'
 import { useConfigStore } from '../stores/config'
@@ -9,6 +10,18 @@ const configStore = useConfigStore()
 const compileStore = useCompileStore()
 const aiStore = useAiStore()
 
+const mainFile = ref(configStore.mainFile)
+async function chooseMain() {
+  const path = await window.electronAPI.openFile()
+  if (!path || !configStore.workspace) return
+  const normalize = (s: string) => s.replace(/\\/g,'/').toLowerCase().replace(/\/+$/, '')
+  if (!/\.tex$/i.test(path) || !normalize(path).startsWith(normalize(configStore.workspace) + '/')) {
+    inform('请选择当前工作区内的 .tex 文件。')
+    return
+  }
+  mainFile.value = path
+}
+watch(() => configStore.workspace, () => { mainFile.value = configStore.mainFile })
 const local = ref<AppConfig | null>(null)
 const aiLocal = ref({ ...aiStore.aiConfig })
 const models = ref<Array<{ id: string; name: string; owned_by: string }>>([])
@@ -35,10 +48,10 @@ async function fetchModels() {
         }
       }
     } else {
-      alert(`获取模型列表失败: ${result.error || '无可用模型'}\n\n请检查 API 地址和 Key 是否正确。`)
+      inform(`获取模型列表失败: ${result.error || '无可用模型'}\n\n请检查 API 地址和 Key 是否正确。`)
     }
   } catch (err: any) {
-    alert(`请求失败: ${err.message}`)
+    inform(`请求失败: ${err.message}`)
   } finally {
     fetchingModels.value = false
   }
@@ -75,8 +88,15 @@ watch(
   { deep: true }
 )
 
+async function restoreDefaults() {
+  if (await ask('清除当前工作区的主文件、编译、编辑器和外观设置并立即恢复全局默认值？')) {
+    configStore.resetWorkspace()
+    mainFile.value = ''
+  }
+}
 async function save() {
   if (local.value) {
+    configStore.setMainFile(mainFile.value)
     await configStore.save(local.value)
     if (local.value.texlivePath) {
       compileStore.texLivePath = local.value.texlivePath
@@ -85,7 +105,7 @@ async function save() {
   }
   // 保存 AI 配置
   aiStore.aiConfig = { ...aiLocal.value }
-  aiStore.saveConfig()
+  await aiStore.saveConfig()
   configStore.showSettings = false
 }
 
@@ -113,6 +133,7 @@ const activeSection = ref('compile')
 const sections = [
   { id: 'compile', label: '编译', icon: '⚙' },
   { id: 'editor', label: '编辑器', icon: '✎' },
+  { id: 'prompts', label: '弹窗提示', icon: '☷' },
   { id: 'appearance', label: '外观', icon: '◐' },
   { id: 'ai', label: '墨灵 AI', icon: '💬' }
 ]
@@ -150,7 +171,20 @@ function scrollToSection(id: string) {
         <div class="settings-content">
         <!-- 编译 -->
         <section id="sec-compile" class="settings-section">
+          <div v-if="configStore.workspace" class="workspace-note">
+            <strong>当前工作区 · {{ configStore.workspace }}</strong>
+            <p>编译引擎、参数、超时、编辑器、自动编译和主题按项目保存。TeX Live 路径、通知、弹窗和 AI 配置全局共享。</p>
+            <button class="btn-secondary" @click="restoreDefaults">恢复全局默认值</button>
+          </div>
           <h3>编译</h3>
+          <div v-if="configStore.workspace" class="setting-row">
+            <label>主文档（用于编译和投稿打包）</label>
+            <div class="path-row">
+              <input type="text" readonly :value="mainFile" :title="mainFile" placeholder="自动识别 TeX root 或当前文件" />
+              <button class="btn-secondary" @click="chooseMain">选择</button>
+              <button v-if="mainFile" class="btn-secondary" @click="mainFile = ''">自动</button>
+            </div>
+          </div>
           <div class="setting-row">
             <label>编译引擎</label>
             <select v-model="local.engine">
@@ -222,6 +256,25 @@ function scrollToSection(id: string) {
             <label>自动保存间隔（秒）</label>
             <input type="number" v-model.number="local.autoSaveInterval" min="5" max="300" />
           </div>
+        </section>
+
+        <section id="sec-prompts" class="settings-section">
+          <h3>弹窗提示</h3>
+          <div class="setting-row checkbox-row">
+            <label><input type="checkbox" role="switch" v-model="local.hideTips" />普通操作不再提示</label>
+            <small class="setting-hint">隐藏清理结果、未打开工作区、未生成 PDF 和环境查找等提示。</small>
+          </div>
+          <div class="setting-row checkbox-row">
+            <label><input type="checkbox" role="switch" v-model="local.skipUpdatePrompt" />启动时不再提示更新</label>
+            <small class="setting-hint">仍可通过「帮助」手动检查更新。</small>
+          </div>
+          <div class="setting-row checkbox-row">
+            <label><input type="checkbox" role="switch" v-model="local.skipSaveAsPrompt" />首次编译前不再提示保存，直接打开另存为</label>
+          </div>
+          <div class="setting-row checkbox-row">
+            <label><input type="checkbox" role="switch" v-model="local.skipSavedExitPrompt" />全部文件已保存时，退出工作区不再提示</label>
+          </div>
+          <small class="setting-hint">错误、未保存的修改、删除、Git 推送和终端操作仍会提示。取消勾选并保存即可恢复提示。</small>
         </section>
 
         <!-- 外观 -->
@@ -326,8 +379,6 @@ function scrollToSection(id: string) {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -335,9 +386,7 @@ function scrollToSection(id: string) {
   animation: fadeIn 0.15s ease;
 }
 .settings-modal {
-  background: var(--glass-fill);
-  backdrop-filter: blur(24px) saturate(1.6);
-  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
   box-shadow: var(--shadow-lg);
@@ -349,7 +398,7 @@ function scrollToSection(id: string) {
   animation: modalPop 0.18s ease;
 }
 [data-theme="light"] .settings-modal {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 @keyframes fadeIn {
@@ -457,6 +506,8 @@ function scrollToSection(id: string) {
 .theme-card code { font: 11px var(--font-mono); }
 .theme-card i { color: var(--syntax-keyword); font-style: normal; }
 .theme-card em { color: var(--syntax-string); font-style: normal; }
+.workspace-note { padding:12px; border:1px solid var(--border); background:var(--bg-tertiary); margin-bottom:16px; font-size:12px; overflow-wrap:anywhere; border-radius:8px }
+.workspace-note p { color:var(--text-secondary); margin:6px 0; line-height:1.6 }
 .settings-section {
   margin-bottom: 24px;
 }
@@ -491,6 +542,26 @@ function scrollToSection(id: string) {
   font-size: 13px !important;
   color: var(--text-primary) !important;
 }
+#sec-prompts input[role="switch"] {
+  appearance: none;
+  flex: 0 0 30px;
+  height: 17px;
+  border-radius: 10px;
+  background: var(--text-tertiary);
+  padding: 2px;
+  cursor: pointer;
+}
+#sec-prompts input[role="switch"]::before {
+  content: '';
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+#sec-prompts input[role="switch"]:checked { background: var(--accent); }
+#sec-prompts input[role="switch"]:checked::before { transform: translateX(13px); }
+#sec-prompts input[role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .path-row {
   display: flex;
   gap: 6px;

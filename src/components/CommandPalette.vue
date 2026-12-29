@@ -130,17 +130,13 @@ onUnmounted(() => {})
   justify-content: center;
   padding-top: 80px;
   background: rgba(0, 0, 0, 0.3);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   animation: fadeIn 0.15s ease;
 }
 
 .palette-box {
   width: min(560px, 90vw);
   max-height: 400px;
-  background: var(--glass-fill);
-  backdrop-filter: blur(24px) saturate(1.6);
-  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  background: var(--bg-secondary);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
   box-shadow: var(--shadow-lg);
@@ -151,7 +147,7 @@ onUnmounted(() => {})
   animation: modalPop 0.18s ease;
 }
 [data-theme="light"] .palette-box {
-  background: var(--glass-fill);
+  background: var(--bg-secondary);
   border-color: rgba(0, 0, 0, 0.06);
 }
 @keyframes fadeIn {

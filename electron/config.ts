@@ -17,6 +17,10 @@ export interface AppConfig {
   lastOpenFolder: string | null
   lastOpenFile: string | null
   notifications: boolean
+  hideTips: boolean
+  skipUpdatePrompt: boolean
+  skipSavedExitPrompt: boolean
+  skipSaveAsPrompt: boolean
   mainWindow: { width: number; height: number }
 }
 
@@ -35,6 +39,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   lastOpenFolder: null,
   lastOpenFile: null,
   notifications: true,
+  hideTips: false,
+  skipUpdatePrompt: false,
+  skipSavedExitPrompt: false,
+  skipSaveAsPrompt: false,
   mainWindow: { width: 1400, height: 900 }
 }
 

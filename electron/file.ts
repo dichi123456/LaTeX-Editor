@@ -1,6 +1,6 @@
-import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync, unlinkSync, renameSync } from 'fs'
-import { join, basename, extname, dirname } from 'path'
-import { app } from 'electron'
+import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, existsSync, lstatSync, realpathSync, renameSync } from 'fs'
+import { relative, isAbsolute, sep, join, basename, extname, dirname } from 'path'
+import { app, shell } from 'electron'
 
 export interface DirEntry {
   name: string
@@ -179,39 +179,10 @@ export async function createDir(dirPath: string, dirName: string): Promise<strin
 
 export async function deletePath(targetPath: string): Promise<boolean> {
   try {
-    const st = statSync(targetPath)
-    if (st.isDirectory()) {
-      // 递归删除
-      const items = readdirSync(targetPath)
-      for (const item of items) {
-        deletePathRecursive(join(targetPath, item))
-      }
-      const { rmdirSync } = require('fs')
-      rmdirSync(targetPath)
-    } else {
-      unlinkSync(targetPath)
-    }
+    await shell.trashItem(targetPath)
     return true
   } catch {
     return false
-  }
-}
-
-function deletePathRecursive(p: string): void {
-  try {
-    const st = statSync(p)
-    if (st.isDirectory()) {
-      const items = readdirSync(p)
-      for (const item of items) {
-        deletePathRecursive(join(p, item))
-      }
-      const { rmdirSync } = require('fs')
-      rmdirSync(p)
-    } else {
-      unlinkSync(p)
-    }
-  } catch {
-    // ignore
   }
 }
 
@@ -228,7 +199,12 @@ export async function renamePath(oldPath: string, newPath: string): Promise<bool
 export async function copyPathToDir(srcPath: string, destDir: string): Promise<string | null> {
   try {
     if (!existsSync(srcPath) || !existsSync(destDir)) return null
-    const st = statSync(srcPath)
+    const st = lstatSync(srcPath)
+    if (st.isSymbolicLink()) return null
+    if (st.isDirectory()) {
+      const rel = relative(realpathSync.native(srcPath), realpathSync.native(destDir))
+      if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) return null
+    }
     const base = basename(srcPath)
     let dest = join(destDir, base)
     // 重名则自动加后缀
@@ -260,7 +236,8 @@ function copyDirRecursive(src: string, dest: string): void {
   for (const item of rd(src)) {
     const s = join(src, item)
     const d = join(dest, item)
-    if (statSync(s).isDirectory()) {
+    if (lstatSync(s).isSymbolicLink()) continue
+    if (lstatSync(s).isDirectory()) {
       copyDirRecursive(s, d)
     } else {
       copyFileSync(s, d)
