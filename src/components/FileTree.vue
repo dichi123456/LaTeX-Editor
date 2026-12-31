@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { workspacePath } from '../utils/workspacePath'
 import { rememberLayout } from '../utils/workspacePrefs'
 import { ask, inform, tip } from '../utils/dialog'
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from 'vue'
@@ -58,7 +59,8 @@ const treeScrollRef = ref<HTMLElement | null>(null)
 
 // 右键菜单
 const ctxMenu = ref({ show: false, x: 0, y: 0 })
-const itemCtx = ref({ show: false, x: 0, y: 0, entry: null as DirEntry | null })
+const itemMenu = ref<HTMLElement | null>(null)
+const itemCtx = ref<{ x: number; y: number; entry: DirEntry; root: string } | null>(null)
 /** 右键「从模板导入」的目标项目路径 */
 const ctxTargetProject = ref<string | null>(null)
 
@@ -840,32 +842,34 @@ const filteredTree = computed(() => filterEntries(tree.value))
 const hasFilter = computed(() => !!filterQuery.value.trim())
 const filterCount = computed(() => flattenVisible(filteredTree.value).length)
 
-function pathSep(p: string) {
-  return p.includes('\\') ? '\\' : '/'
+const projectRoots = computed(() => projectList.value.map(project => project.path))
+
+function resolveProjectForPath(path: string | null) {
+  return path ? workspacePath(path, projectRoots.value)?.root : null
 }
 
-/** 由任意路径反推所属工作区项目根 */
-function resolveProjectForPath(path: string | null): string | null {
-  if (!path) return null
-  const roots: string[] = []
-  if (docStore.projectRoot) roots.push(docStore.projectRoot)
-  roots.push(...docStore.extraFolders)
-  for (const root of roots) {
-    if (!root) continue
-    if (path === root) return root
-    const rootN = root.replace(/[\\/]+$/, '')
-    if (path.startsWith(rootN + pathSep(rootN)) || path.startsWith(rootN + '/') || path.startsWith(rootN + '\\')) {
-      return root
-    }
+// 路径文本写入系统剪贴板，保留文件树中原有的复制、剪切状态。
+async function copyPaths(relative: boolean, root: string) {
+  const paths = Array.from(selectedPaths.value)
+  if (!paths.length) return
+  try {
+    const lines = paths.map(path => {
+      if (!relative) return path
+      const match = workspacePath(path, projectRoots.value, root)
+      if (!match) throw new Error(`找不到所属项目，${path}`)
+      return match.relative
+    })
+    await navigator.clipboard.writeText(lines.join('\r\n'))
+  } catch (err) {
+    inform('复制路径失败，' + String(err))
   }
-  return null
 }
 
 // 右键菜单
 function onContextMenu(e: MouseEvent) {
   e.preventDefault()
   window.dispatchEvent(new CustomEvent('close-all-menus'))
-  itemCtx.value = { show: false, x: 0, y: 0, entry: null }
+  itemCtx.value = null
   // 点在项目节点上 → 该项目；否则用当前选中项所属项目 / 主项目
   const projEl = (e.target as HTMLElement | null)?.closest?.('[data-project-path]') as HTMLElement | null
   const fromNode = projEl?.dataset?.projectPath || null
@@ -884,7 +888,7 @@ function onContextMenu(e: MouseEvent) {
   ctxMenu.value = { show: true, x, y }
 }
 
-function onItemContextMenu(payload: { entry: DirEntry; x: number; y: number }) {
+async function onItemContextMenu(payload: { entry: DirEntry; x: number; y: number }, root: string) {
   window.dispatchEvent(new CustomEvent('close-all-menus'))
   ctxMenu.value = { show: false, x: 0, y: 0 }
   // 右键：若不在多选内则改为单选该项
@@ -894,16 +898,16 @@ function onItemContextMenu(payload: { entry: DirEntry; x: number; y: number }) {
     selectedPath.value = payload.entry.path
   }
   focusTree()
-  // 避免菜单贴边溢出屏幕
-  const menuW = 220
-  const menuH = 330
-  const x = Math.max(8, Math.min(payload.x, window.innerWidth - menuW - 8))
-  const y = Math.max(8, Math.min(payload.y, window.innerHeight - menuH - 8))
-  itemCtx.value = { show: true, x, y, entry: payload.entry }
+  itemCtx.value = { ...payload, root }
+  await nextTick()
+  const menu = itemMenu.value
+  if (!menu || !itemCtx.value) return
+  itemCtx.value.x = Math.max(8, Math.min(payload.x, window.innerWidth - menu.offsetWidth - 8))
+  itemCtx.value.y = Math.max(8, Math.min(payload.y, window.innerHeight - menu.offsetHeight - 8))
 }
 
 function closeItemCtx() {
-  itemCtx.value = { show: false, x: 0, y: 0, entry: null }
+  itemCtx.value = null
 }
 
 async function revealInExplorer(entry: DirEntry) {
@@ -916,8 +920,8 @@ async function revealInExplorer(entry: DirEntry) {
 }
 
 function itemCtxAction(action: string) {
-  const entry = itemCtx.value.entry
-  if (!entry) return
+  if (!itemCtx.value) return
+  const { entry, root } = itemCtx.value
   closeItemCtx()
   if (action === 'reveal') {
     void revealInExplorer(entry)
@@ -931,8 +935,8 @@ function itemCtxAction(action: string) {
     if (!entry.isDirectory && /\.tex$/i.test(entry.name)) {
       docStore.setMainTex(entry.path)
     }
-  } else if (action === 'send-moling') {
-    void sendToMolingFile(entry)
+  } else if (action === 'copy-absolute' || action === 'copy-relative') {
+    void copyPaths(action === 'copy-relative', root)
   } else if (action === 'copy' || action === 'cut') {
     setSingleSelect(entry.path)
     copySelected(action === 'cut')
@@ -950,59 +954,6 @@ function onSetMain(entry: DirEntry) {
   if (!entry.isDirectory && /\.tex$/i.test(entry.name)) {
     docStore.setMainTex(entry.path)
   }
-}
-
-/** 右键：把工作区文件/目录发送到墨灵输入框（作为附件 chip） */
-async function sendToMolingFile(entry: DirEntry) {
-  closeItemCtx()
-
-  if (entry.isDirectory) {
-    window.dispatchEvent(new CustomEvent('send-to-moling', {
-      detail: {
-        text: `[工作区目录] ${entry.path}`,
-        filePath: entry.path,
-        fileName: entry.name,
-        kind: 'folder'
-      }
-    }))
-    return
-  }
-
-  const isImage = /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i.test(entry.name)
-  if (isImage) {
-    const norm = entry.path.replace(/\\/g, '/')
-    const imageSrc = /^[A-Za-z]:/.test(norm) ? `file:///${norm}` : `file://${norm}`
-    window.dispatchEvent(new CustomEvent('send-to-moling', {
-      detail: {
-        text: `[工作区图片] ${entry.name}`,
-        filePath: entry.path,
-        fileName: entry.name,
-        kind: 'image',
-        isImage: true,
-        imageSrc
-      }
-    }))
-    return
-  }
-
-  let content = `[工作区文件] ${entry.path}`
-  try {
-    const { content: raw } = await window.electronAPI.readFile(entry.path)
-    const limit = 8000
-    content = raw.length > limit
-      ? raw.slice(0, limit) + `\n... (已截断，原文件共 ${raw.length} 字符)`
-      : raw
-  } catch (err: any) {
-    content = `[无法读取 ${entry.name}: ${err?.message || err}]`
-  }
-  window.dispatchEvent(new CustomEvent('send-to-moling', {
-    detail: {
-      text: content,
-      filePath: entry.path,
-      fileName: entry.name,
-      kind: 'file'
-    }
-  }))
 }
 
 function closeCtxMenu() {
@@ -1349,7 +1300,7 @@ onUnmounted(() => {
                 @confirm-rename="confirmRename"
                 @update-rename="(v: string) => (renameValue = v)"
                 @set-main="onSetMain"
-                @item-context="onItemContextMenu"
+                @item-context="onItemContextMenu($event, proj.path)"
               />
             </template>
           </div>
@@ -1372,7 +1323,7 @@ onUnmounted(() => {
                 @confirm-rename="confirmRename"
                 @update-rename="(v: string) => (renameValue = v)"
                 @set-main="onSetMain"
-                @item-context="onItemContextMenu"
+                @item-context="onItemContextMenu($event, proj.path)"
               />
             </template>
           </div>
@@ -1427,7 +1378,8 @@ onUnmounted(() => {
     <!-- 文件/文件夹右键菜单 -->
     <Teleport to="body">
       <div
-        v-if="itemCtx.show && itemCtx.entry"
+        v-if="itemCtx"
+        ref="itemMenu"
         class="ctx-menu item-ctx-menu"
         :style="{ left: itemCtx.x + 'px', top: itemCtx.y + 'px' }"
         @click.stop
@@ -1441,9 +1393,6 @@ onUnmounted(() => {
           @click="itemCtxAction('set-main')"
         >
           <span class="ctx-icon">★</span> 设为编译主文档
-        </button>
-        <button class="ctx-item" @click="itemCtxAction('send-moling')">
-          <span class="ctx-icon">💬</span> 发送给墨灵
         </button>
         <button class="ctx-item" @click="itemCtxAction('reveal')">
           <span class="ctx-icon">🗂</span> 在文件资源管理器中打开
@@ -1466,6 +1415,12 @@ onUnmounted(() => {
         <button class="ctx-item" @click="itemCtxAction('copy')">
           <span class="ctx-icon">📋</span> 复制
           <span class="ctx-key">Ctrl+C</span>
+        </button>
+        <button class="ctx-item" @click="itemCtxAction('copy-absolute')">
+          <span class="ctx-icon" aria-hidden="true">🔗</span> 复制绝对路径
+        </button>
+        <button class="ctx-item" @click="itemCtxAction('copy-relative')" title="相对于所在项目根目录，使用 / 分隔">
+          <span class="ctx-icon" aria-hidden="true">↳</span> 复制相对路径
         </button>
         <button class="ctx-item" @click="itemCtxAction('cut')">
           <span class="ctx-icon">✂️</span> 剪切
@@ -1851,6 +1806,11 @@ onUnmounted(() => {
   min-width: 200px;
   padding: 4px 0;
   animation: softPop var(--dur-base, 180ms) var(--ease-out, ease);
+}
+.item-ctx-menu {
+  width: max-content;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 [data-theme="light"] .ctx-menu {
   background: var(--bg-secondary);

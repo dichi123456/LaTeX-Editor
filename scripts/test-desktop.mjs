@@ -21,6 +21,17 @@ require.extensions['.ts'] = (mod, filename) => {
 }
 
 try {
+  const { workspacePath } = require('../src/utils/workspacePath.ts')
+  const roots = ['E:\\Paper', 'E:\\Paper\\附录', 'D:\\Paper 2\\']
+  const figure = 'e:/paper/附录/图片/Fig 1.pdf'
+  assert.equal(workspacePath(figure, roots).relative, '图片/Fig 1.pdf')
+  assert.equal(workspacePath(figure, roots, roots[0]).relative, '附录/图片/Fig 1.pdf')
+  assert.equal(workspacePath('D:\\Paper 2\\figs', roots, roots[0]).relative, 'figs')
+  assert.equal(workspacePath('E:\\Paper\\.gitignore', roots).relative, '.gitignore')
+  assert.equal(workspacePath('E:\\PaperNew\\paper.tex', roots), null)
+  assert.equal(workspacePath('E:\\图\\封面.png', ['E:\\']).relative, '图/封面.png')
+  assert.equal(workspacePath('\\\\server\\share\\a.tex', ['\\\\server\\share']).relative, 'a.tex')
+
   const { renderMarkdown } = require('../src/utils/markdown.ts')
   assert.doesNotMatch(renderMarkdown('[bad](javascript:bad) [bad](file:///tmp)'), /<a /)
   assert.match(renderMarkdown('[ok](https://example.org)'), /<a href="https:\/\/example.org"/)

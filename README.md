@@ -6,7 +6,7 @@
 
 编辑 · 编译 · 预览 · AI 助手 — 一体化工作流，无需浏览器
 
-![Version](https://img.shields.io/badge/version-2.2.1-blue)
+![Version](https://img.shields.io/badge/version-2.2.2-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![Electron](https://img.shields.io/badge/Electron-33-black)
 ![Vue](https://img.shields.io/badge/Vue-3-green)
@@ -35,6 +35,7 @@
 - **Git** 位于顶部菜单「终端」旁。点击展开底部面板，左侧管理更改，右侧查看提交图表。支持全部分支和当前分支切换，点击提交可查看作者、日期和哈希。安装 Git for Windows 后，可克隆、初始化、逐项暂存、提交、获取和推送。「提交并推送」优先提交已暂存内容，未暂存任何文件时会先确认是否纳入磁盘更改，自动跳过 .bak 备份。获取不会自动合并。使用 Git 2.37 及以上版本时，面板首次推送会按 Git 默认远端配置自动设置上游分支。
 - **终端** 位于顶部菜单。点击打开内置 CMD，再次点击隐藏并保留会话。选中文字后按 Ctrl+C 复制，未选中时 Ctrl+C 中断命令。按 Ctrl+V 粘贴，也可用工具栏按钮或右键。启动目录优先使用当前项目，重启终端可切换到新项目。
 - **工作区** 关闭最后一个文档后返回起始页，保留打开的项目。默认显示点文件和隐藏目录，支持直接打开 .gitignore。重命名、删除可使用右键菜单或 F2、Delete。
+- **复制路径** 在工作区右键点击文件或文件夹，选择「复制绝对路径」或「复制相对路径」。相对路径从所属项目根目录开始，使用 `/` 分隔，例如 `figures/result.pdf`。多选时每行复制一条路径。
 - **侧栏高度** 可拖动展开面板之间的横线调整，双击恢复默认比例。
 - **弹窗提示** 在「设置 → 弹窗提示」中分别管理普通操作、启动更新、首次编译另存为和已保存工作区退出提示。也可以在相应弹窗内勾选「不再提示」。
 - **主题** 在「设置 → 外观」中点选预览。新增 One Dark、Dracula、Monokai、Nord、Solarized Light、GitHub Light。PDF 页面保留原色。

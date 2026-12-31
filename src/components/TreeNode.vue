@@ -45,7 +45,7 @@ const emit = defineEmits<{
       }"
       :style="{ paddingLeft: depth * 14 + 8 + 'px' }"
       @click="emit('open', entry, $event)"
-      @contextmenu.stop="emit('item-context', { entry, x: ($event as MouseEvent).clientX, y: ($event as MouseEvent).clientY })"
+      @contextmenu.stop.prevent="emit('item-context', { entry, x: ($event as MouseEvent).clientX, y: ($event as MouseEvent).clientY })"
     >
       <span
         class="tree-icon"

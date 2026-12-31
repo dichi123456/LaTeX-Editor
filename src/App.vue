@@ -611,7 +611,6 @@ async function compileDoc(mode: CompileMode = DEFAULT_COMPILE_MODE) {
 
 function onSendToMoling(e: CustomEvent) {
   const { text, filePath, fileName, lineRange, kind, isImage, imageSrc } = e.detail || {}
-  // 文件树右键：text 可能已在 detail 里；仅当两者都空时忽略
   if (!text && !filePath && !fileName && !imageSrc) return
   showAi.value = true
   window.dispatchEvent(new CustomEvent('moling-prefill', {
